@@ -422,13 +422,13 @@ const handleProceedToPaymentGateway = () => {
           const dueText = getEndOfMonthDate(y, m);
           if (existingRecords && existingRecords.length > 0) {
             existingRecords.forEach((existing, recordIdx) => {
+              const status = String(existing.status || "").trim().toUpperCase();
               const statusLabel =
-                existing.status === "C"
+                status === "C" || status === "R"
                   ? "Lunas"
-                  : existing.status === "O"
+                  : status === "O"
                   ? "Menunggu Verifikasi"
                   : "Belum dibayar";
-
               fullList.push({
                 transId: existing.transId || `PAID-${existing.BlokID}-${y}-${m}-${recordIdx}`,
                 BlokID: existing.BlokID,
