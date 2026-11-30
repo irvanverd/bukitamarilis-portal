@@ -971,7 +971,7 @@ const handleProceedToPaymentGateway = () => {
                   <StatCard icon={CalendarDays} label="Jatuh tempo terdekat" value={nextDueDate} detail="Berdasarkan tagihan tertunda" iconClass="bg-amber-50 text-amber-700" />
                 </div>
                 <Card className="p-0 md:p-0">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-5 py-4 md:px-6"><div><h3 className="font-bold text-foreground">Semua tagihan unit</h3><p className="mt-1 text-xs text-muted-foreground">Data sinkronisasi dari Google Sheets</p></div><span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-xs font-semibold text-muted-foreground"><ReceiptText size={14} />{payments.length} transaksi</span></div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-5 py-4 md:px-6"><div><h3 className="font-bold text-foreground">Semua tagihan unit</h3><p className="mt-1 text-xs text-muted-foreground text-red-500">* Data histori yang ditampilkan adalah transaksi mulai Januari 2026 sampai sekarang,jika ada ketidakcocokan silahkan hubungi Korwil </p></div><span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-xs font-semibold text-muted-foreground"><ReceiptText size={14} />{payments.length} transaksi</span></div>
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[730px] text-left text-sm">
                       <thead className="bg-muted text-[11px] uppercase tracking-wide text-muted-foreground">

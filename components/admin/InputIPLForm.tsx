@@ -20,7 +20,14 @@ import {
   History,
   ReceiptText,
   ExternalLink,
+  Star
 } from "lucide-react";
+
+interface ComplianceInfo {
+  totalNominal: number;
+  txCount: number;
+  ratioPercent: number;
+}
 
 interface CoaItem {
   account: string;
@@ -168,6 +175,70 @@ const money = (val: number) =>
     }
     loadWarga();
   }, [lockKorwil]);
+
+  const [complianceMap, setComplianceMap] = useState<Record<string, ComplianceInfo>>({});
+
+  useEffect(() => {
+    const fetchCompliance = async () => {
+      try {
+        const res = await fetch("/api/finance?action=getWargaCompliance");
+        const json = await res.json();
+        if (json.success && json.data) {
+          setComplianceMap(json.data);
+        }
+      } catch (err) {
+        console.error("Gagal memuat rating kepatuhan warga:", err);
+      }
+    };
+    fetchCompliance();
+  }, []);
+  
+  const getComplianceRating = (blokValue: string) => {
+    const bKey = String(blokValue || "").trim().toUpperCase().replace(/\s+/g, "");
+    const record = complianceMap[bKey];
+    const totalNominal = record ? record.totalNominal : 0;
+    const ratio = record ? record.ratioPercent : 0;
+  
+    if (totalNominal <= 0) {
+      return {
+        stars: 1,
+        label: "Pasif",
+        starColor: "text-rose-500 fill-rose-500",
+        badgeClass: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800",
+      };
+    }
+    if (ratio >= 110) {
+      return {
+        stars: 5,
+        label: "Sangat Disiplin",
+        starColor: "text-amber-500 fill-amber-500",
+        badgeClass: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800",
+      };
+    }
+    if (ratio >= 85) {
+      return {
+        stars: 4,
+        label: "Disiplin",
+        starColor: "text-sky-500 fill-sky-500",
+        badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800",
+      };
+    }
+    if (ratio >= 50) {
+      return {
+        stars: 3,
+        label: "Cukup",
+        starColor: "text-amber-500 fill-amber-500",
+        badgeClass: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800",
+      };
+    }
+    return {
+      stars: 2,
+      label: "Kurang",
+      starColor: "text-orange-500 fill-orange-500",
+      badgeClass: "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800",
+    };
+  };
+
 // Default Input Type = IPL, Category default = IPL
 const [inputType, setInputType] = useState<"IPL" | "NON-IPL">("IPL");
 const [account, setCategory] = useState<string>("IPL");
@@ -910,7 +981,32 @@ const isSubmitDisabled = useMemo(() => {
 
                     <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 text-white rounded-xl font-bold text-[10px] shadow-sm">
                       <UserCheck size={12} />
-                      Terverifikasi
+                      {(() => {
+  // Sesuaikan variabel blok warga terpilih di /inputIPLForm Anda (misal: selectedBlok / formData.namaBlok / warga.namaBlok)
+
+  const rating = getComplianceRating(currentWarga.blok);
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border rounded-xl font-bold text-[10px] shadow-sm ${rating.badgeClass}`}
+    >
+      <span className="inline-flex items-center gap-0.5">
+        {[1, 2, 3, 4, 5].map((starIdx) => (
+          <Star
+            key={starIdx}
+            size={11}
+            className={
+              starIdx <= rating.stars
+                ? rating.starColor
+                : "text-slate-300 dark:text-slate-600"
+            }
+          />
+        ))}
+      </span>
+      <span>{rating.label}</span>
+    </span>
+  );
+})()}
                     </span>
                   </div>
                 </div>
@@ -1277,6 +1373,9 @@ const isSubmitDisabled = useMemo(() => {
                   <p className="text-[11px] text-slate-500">
                     {currentWarga?.nama} · {currentWarga?.korwil}
                   </p>
+                  <h3 className="mt-1 text-xs text-red-500">
+                    * Histori transaksi yang ditampilkan adalah sejak Januari 2026 sampai saat ini, jika ada ketidaksesuaian silahkan hubungi Korwil.
+                  </h3>
                 </div>
               </div>
               <button
