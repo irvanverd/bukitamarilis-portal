@@ -4,6 +4,7 @@ import Footer from "@/components/Footer";
 import { Geist } from "next/font/google";
 import { cn } from "@/lib/utils";
 import type { Metadata } from "next";
+import { Analytics } from "@vercel/analytics/next"
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
@@ -14,6 +15,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
+    
     <html
       lang="id"
       data-theme="blue"
@@ -24,11 +26,12 @@ export default function RootLayout({
         <Navbar />
 
         <main>{children}</main>
-
+        <Analytics />
         <Footer />
       </body>
     </html>
   );
+  
 }
 
 export const metadata: Metadata = {
