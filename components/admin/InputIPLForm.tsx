@@ -922,7 +922,6 @@ const isSubmitDisabled = useMemo(() => {
                     </span>
                     <input
                       type="number"
-                      min="0"
                       placeholder="Masukkan nominal (contoh: 150000)"
                       value={manualAmount}
                       onChange={(e) => setManualAmount(e.target.value)}

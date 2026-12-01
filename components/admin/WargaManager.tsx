@@ -368,7 +368,7 @@ try {
     setModalMode(mode);
     setFormBlok(item.Blok);
     setFormNama(item.Nama);
-    setFormStatusRumah(item.StatusRumah || "Dihuni Sendiri");
+    setFormStatusRumah(item.StatusRumah || "-");
     setFormNoHp(item.NoHp !== "-" ? item.NoHp || "" : "");
     setFormKorwil(item.Korwil || "Korwil 1");
     const tarif = Number(item.Iplamount) || 110000;
@@ -758,7 +758,7 @@ try {
                               : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
                           }`}
                         >
-                          {item.StatusRumah || "Dihuni Sendiri"}
+                          {item.StatusRumah || "-"}
                         </span>
                       </td>
                       <td className="px-4 py-3.5 font-mono text-slate-600 dark:text-slate-300">
@@ -1070,6 +1070,7 @@ try {
                     <option value="HUNI">Dihuni Sendiri (Pemilik)</option>
                     <option value="KONTRAK">Sewa / Kontrak</option>
                     <option value="KOSONG">Rumah Kosong</option>
+                    <option value="-">Tidak diketahui</option>
                   </select>
                 </div>
 
