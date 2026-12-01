@@ -406,7 +406,7 @@ const handleProceedToPaymentGateway = () => {
       const currentMonth = now.getMonth() + 1;
 
       const START_YEAR = 2026;
-      const START_MONTH = 2; // Mulai Feb 2026
+      const START_MONTH = 1; // Mulai Feb 2026
 
       const fullList: PaymentItem[] = [];
 
