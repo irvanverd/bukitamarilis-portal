@@ -79,8 +79,25 @@ export default function TransparansiTables() {
   // Filter Bulan Tabel LPJ
   const [selectedBulan, setSelectedBulan] = useState<string>("all");
 
-  // Filter Bulan Khusus Top 5 Charts
-  const [filterBulanTop, setFilterBulanTop] = useState<string>("Oktober");
+  // Filter Bulan Khusus Top 5 Charts (Default: bulan lalu / currentMonth - 1)
+  const [filterBulanTop, setFilterBulanTop] = useState<string>(() => {
+    const namaBulan = [
+      "Januari",
+      "Februari",
+      "Maret",
+      "April",
+      "Mei",
+      "Juni",
+      "Juli",
+      "Agustus",
+      "September",
+      "Oktober",
+      "November",
+      "Desember",
+    ];
+    const prevMonthIndex = (new Date().getMonth() - 1 + 12) % 12;
+    return namaBulan[prevMonthIndex];
+  });
 
   // Filter kategori pengeluaran: "SEMUA" | "RUTIN" | "NON_RUTIN"
   const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RUTIN" | "NON_RUTIN">("SEMUA");

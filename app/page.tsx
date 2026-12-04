@@ -1,11 +1,22 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
+import { X, FileText, CheckCircle2, ExternalLink } from "lucide-react";
 import KasSummary from "@/components/KasSummary";
 
 export default function HomePage() {
+  const [pdfNotulen, setPdfNotulen] = useState<{ title: string; url: string } | null>(null);
+
+  // Gunakan path file di folder /public/... ATAU link Google Drive .../preview
+  //const NOTULEN_URL = "/notulen/Notulensi-Rapat-Warga-29-Nov-2026.pdf";
+  // Contoh jika dari Google Drive:
+   const NOTULEN_URL = "https://drive.google.com/file/d/1USE9PhNGdRX-PbA7es57WcVYdjq_RWlb/preview";
+
   return (
     <div className="space-y-6">
       {/* HERO DENGAN BACKGROUND IMAGE */}
-      <section 
+      <section
         className="relative rounded-2xl bg-cover bg-center p-5 md:p-6 text-white shadow-md overflow-hidden bg-[url('/Logo-Banner.png')]"
       >
         <div className="absolute inset-0 bg-black/40 z-0" />
@@ -19,7 +30,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* STATISTIK WARGA + KAS RT (1x fetch getFinanceData) */}
+      {/* STATISTIK + KAS RT */}
       <KasSummary />
 
       {/* MENU CEPAT */}
@@ -36,8 +47,18 @@ export default function HomePage() {
           <MenuCard title="Transparansi" desc="Laporan keuangan RT" href="/transparansi" emoji="📊" />
           <MenuCard title="Kegiatan" desc="Agenda dan dokumentasi" href="/kegiatan" emoji="🎉" />
           <MenuCard title="Pengurus" desc="Susunan pengurus RT" href="/pengurus" emoji="👨🏻‍🎓" />
-          <MenuCard title="Nomor Telepon Penting" desc="Kontak darurat dan layanan penting" href="/nomor-telepon-penting" emoji="☎️" />
-          <MenuCard title="CCTV Cluster 🚫" desc="CCTV area Cluster (belum tersedia)" href="/cctv" emoji="📹" />
+          <MenuCard
+            title="Nomor Telepon Penting"
+            desc="Kontak darurat dan layanan penting"
+            href="/nomor-telepon-penting"
+            emoji="☎️"
+          />
+          <MenuCard
+            title="CCTV Cluster 🚫"
+            desc="CCTV area Cluster (belum tersedia)"
+            href="/cctv"
+            emoji="📹"
+          />
         </div>
       </section>
 
@@ -56,10 +77,69 @@ export default function HomePage() {
           <h2 className="text-xl font-bold mb-4">Agenda Mendatang</h2>
 
           <div className="space-y-4">
-            <AgendaItem date="29 Nov 2026" title="Rapat Warga" />
+            <AgendaItem
+              date="29 Nov 2026"
+              title="Rapat Warga"
+              status="Selesai"
+              onOpenNotulen={() =>
+                setPdfNotulen({
+                  title: "Notulensi Rapat Warga — 29 November 2026",
+                  url: NOTULEN_URL,
+                })
+              }
+            />
           </div>
         </div>
       </section>
+
+      {/* POP-UP PDF VIEWER NOTULEN RAPAT */}
+      {pdfNotulen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-5"
+          onClick={() => setPdfNotulen(null)}
+        >
+          <div
+            className="w-full max-w-4xl h-[85vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header Modal */}
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-3.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <FileText size={18} className="text-blue-600 shrink-0" />
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                  {pdfNotulen.title}
+                </h3>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={pdfNotulen.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                >
+                  <ExternalLink size={13} />
+                  <span className="hidden sm:inline">Buka Tab Baru</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPdfNotulen(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 transition"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            {/* Frame PDF */}
+            <iframe
+              src={pdfNotulen.url}
+              title={pdfNotulen.title}
+              className="w-full flex-1 border-0 bg-slate-100"
+            />
+          </div>
+        </div>
+      )}
 
       {/* TOMBOL LAYANAN PELANGGAN WHATSAPP */}
       <a
@@ -108,13 +188,45 @@ function NewsItem({ title, date }: { title: string; date: string }) {
   );
 }
 
-function AgendaItem({ date, title }: { date: string; title: string }) {
+function AgendaItem({
+  date,
+  title,
+  status,
+  onOpenNotulen,
+}: {
+  date: string;
+  title: string;
+  status?: string;
+  onOpenNotulen?: () => void;
+}) {
   return (
-    <div className="flex items-center gap-4">
-      <div className="bg-green-100 text-green-700 rounded-xl px-3 py-2 font-semibold min-w-[75px] text-center">
-        {date}
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3 last:border-0 last:pb-0">
+      <div className="flex items-center gap-3.5">
+        <div className="bg-green-100 text-green-700 rounded-xl px-3 py-2 font-semibold min-w-[75px] text-center text-xs sm:text-sm">
+          {date}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-gray-800 dark:text-slate-100">{title}</span>
+          {status && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-700 px-2.5 py-0.5 text-[11px] font-bold">
+              <CheckCircle2 size={11} />
+              {status}
+            </span>
+          )}
+        </div>
       </div>
-      <div className="font-medium text-gray-700">{title}</div>
+
+      {onOpenNotulen && (
+        <button
+          type="button"
+          onClick={onOpenNotulen}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-3 py-1.5 text-xs font-semibold transition cursor-pointer"
+        >
+          <FileText size={13} />
+          Lihat Notulen Rapat
+        </button>
+        
+      )}
     </div>
   );
 }
