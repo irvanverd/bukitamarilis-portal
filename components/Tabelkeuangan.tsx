@@ -11,6 +11,7 @@ import {
   CartesianGrid,
   Tooltip,
 } from "recharts";
+import { X, Loader2, FileText } from "lucide-react";
 
 import {
   getClientCache,
@@ -18,6 +19,17 @@ import {
 } from "@/lib/client-cache";
 
 import DashboardChart from "@/components/DashboardChart";
+
+interface DetailTransaksiItem {
+  tanggal: string;
+  blok: string;
+  nama: string;
+  category: string;
+  account: string;
+  keterangan: string;
+  jumlah: number;
+  status: string;
+}
 
 interface KeuanganDetail {
   header: string;
@@ -67,12 +79,18 @@ export default function TransparansiTables() {
   // Filter Bulan Tabel LPJ
   const [selectedBulan, setSelectedBulan] = useState<string>("all");
 
-  // Filter Bulan Khusus Top 5 Charts (Default ke bulan berjalan / Februari)
+  // Filter Bulan Khusus Top 5 Charts
   const [filterBulanTop, setFilterBulanTop] = useState<string>("Oktober");
 
   // Filter kategori pengeluaran: "SEMUA" | "RUTIN" | "NON_RUTIN"
-const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RUTIN" | "NON_RUTIN">("SEMUA");
+  const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RUTIN" | "NON_RUTIN">("SEMUA");
 
+  // State Modal Detail Transaksi
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalTitle, setModalTitle] = useState({ bulan: "", account: "", keterangan: "", tahun: 2026 });
+  const [detailList, setDetailList] = useState<DetailTransaksiItem[]>([]);
+  const [detailTotal, setDetailTotal] = useState(0);
+  const [loadingDetail, setLoadingDetail] = useState(false);
 
   const exportRef = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState(false);
@@ -98,7 +116,7 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
         setAiAnalysis(saved);
       }
     } else {
-      setAiAnalysis(""); // Kosongkan jika bulan baru belum pernah di-generate
+      setAiAnalysis("");
     }
   }, [filterBulanTop]);
 
@@ -116,6 +134,52 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
     { id: "11", nama: "November", short: "Nov" },
     { id: "12", nama: "Desember", short: "Des" },
   ];
+
+  // Tahun aktif berdasarkan dataKas/dataIpl (fallback ke 2026)
+  const activeTahun = useMemo(() => {
+    const firstYear = Number(dataIpl[0]?.tahun ?? dataKas[0]?.Tahun ?? dataKas[0]?.tahun);
+    return firstYear > 2000 ? firstYear : 2026;
+  }, [dataIpl, dataKas]);
+
+  // Handler klik cell untuk membuka modal rincian transaksi dari Sheet_IPL
+  const handleCellClick = async (bulan: string, account: string, keterangan = "") => {
+    const cleanAccount = String(account || "").trim();
+    if (!cleanAccount) return;
+
+    setModalTitle({
+      bulan,
+      account: cleanAccount,
+      keterangan: String(keterangan || "").trim(),
+      tahun: activeTahun,
+    });
+    setModalOpen(true);
+    setLoadingDetail(true);
+    setDetailList([]);
+    setDetailTotal(0);
+
+    try {
+      const query = new URLSearchParams({
+        action: "getDetailTransaksi",
+        bulan,
+        tahun: String(activeTahun),
+        account: cleanAccount,
+      });
+
+      const res = await fetch(`/api/finance?${query.toString()}`, {
+        cache: "no-store",
+      });
+      const json = await res.json();
+
+      if (json?.success && Array.isArray(json.data)) {
+        setDetailList(json.data);
+        setDetailTotal(Number(json.total ?? 0));
+      }
+    } catch (err) {
+      console.error("Gagal memuat detail transaksi:", err);
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
 
   const groupedData = useMemo(() => {
     const groups = new Map<string, KeuanganDetail[]>();
@@ -158,22 +222,17 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
   // =========================================================
   const topPengeluaran = useMemo(() => {
     const items = dataKeuangan.filter((item) => {
-      // 1. Ambil nilai header & group secara aman dan jadikan uppercase
       const headerStr = String(item.header ?? "").trim().toUpperCase();
       const groupStr = String(item.group ?? "").trim().toUpperCase();
 
-      // 2. Pastikan hanya data detail transaksi (header "D", hindari "H" = Header dan "T" = Total/Subtotal)
       const isDetailRow = headerStr === "D" || (headerStr !== "H" && headerStr !== "T");
       if (!isDetailRow) return false;
 
-      // 3. Filter presisi berdasarkan nilai field "group"
       if (filterTipePengeluaran === "RUTIN") {
-        // Cocokkan "PENGELUARAN RUTIN", pastikan tidak mengandung kata TIDAK atau NON
         return groupStr.includes("RUTIN") && !groupStr.includes("TIDAK") && !groupStr.includes("NON");
       }
 
       if (filterTipePengeluaran === "NON_RUTIN") {
-        // Cocokkan "PENGELUARAN TIDAK RUTIN" atau "PENGELUARAN NON RUTIN"
         return (
           groupStr.includes("TIDAK RUTIN") ||
           groupStr.includes("NON RUTIN") ||
@@ -181,21 +240,17 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
         );
       }
 
-      // Jika "SEMUA": ambil kedua grup pengeluaran
       return groupStr.includes("PENGELUARAN") || groupStr.includes("BIAYA") || groupStr.includes("BEBAN");
     });
 
-    // 4. Hitung nominal bulan yang dipilih, sort descending dan ambil top 5
     return items
       .map((item) => {
-        // Ambil nominal sesuai bulan yang dipilih pada dropdown (misal: item["Juli"], item["Februari"])
         const rawVal = item[filterBulanTop];
         const val = Number(rawVal) || 0;
         const rawLabel = item.keterangan || item.account || "Item";
 
         return {
           fullName: rawLabel,
-          // Batasi panjang teks untuk label sumbu Y agar tidak tumpang tindih
           name: rawLabel.length > 18 ? rawLabel.substring(0, 16) + "…" : rawLabel,
           nominal: Math.abs(val),
         };
@@ -206,7 +261,6 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
   }, [dataKeuangan, filterBulanTop, filterTipePengeluaran]);
 
   const topPenerimaan = useMemo(() => {
-    // 1. Filter hanya transaksi detail pemasukan (bukan header H atau subtotal T)
     const items = dataKeuangan.filter((item) => {
       const headerStr = String(item.header ?? "").trim().toUpperCase();
       const groupStr = String(item.group ?? "").trim().toUpperCase();
@@ -223,7 +277,6 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
     let totalIPL = 0;
     const itemAkunLain: Array<{ fullName: string; name: string; nominal: number }> = [];
 
-    // 2. Pisahkan akun 20 (IPL) dan 30 (Dijabarkan)
     items.forEach((item) => {
       const acc = String(item.account ?? "").trim();
       const val = Number(item[filterBulanTop]) || 0;
@@ -232,10 +285,8 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
       if (nominal <= 0) return;
 
       if (acc.startsWith("20")) {
-        // SUM semua akun yang berawalan "20"
         totalIPL += nominal;
       } else if (acc.startsWith("30")) {
-        // Jabarkan semua akun yang berawalan "30"
         const rawLabel = item.keterangan || item.account || "Pemasukan Lain";
         itemAkunLain.push({
           fullName: rawLabel,
@@ -243,7 +294,6 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
           nominal: nominal,
         });
       } else {
-        // Akun pendapatan lain selain 20 dan 30 (jika ada, tetap dijabarkan)
         const rawLabel = item.keterangan || item.account || "Item";
         itemAkunLain.push({
           fullName: rawLabel,
@@ -255,7 +305,6 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
 
     const hasilGabungan = [];
 
-    // 3. Masukkan entri "IPL" hasil SUM jika totalnya > 0
     if (totalIPL > 0) {
       hasilGabungan.push({
         fullName: "Iuran Pengelolaan Lingkungan (IPL)",
@@ -264,83 +313,13 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
       });
     }
 
-    // 4. Masukkan seluruh item akun 30 yang telah dijabarkan
     hasilGabungan.push(...itemAkunLain);
 
-    // 5. Urutkan dari nominal terbesar dan ambil Top 5
     return hasilGabungan
       .sort((a, b) => b.nominal - a.nominal)
       .slice(0, 5);
   }, [dataKeuangan, filterBulanTop]);
 
-  // =========================================================
-  // ANALISA GEMINI AI
-  // =========================================================
-
-  const handleGenerateAiAnalysis = async (forceReload = false) => {
-    const cacheKey = `finance-ai-cache-${filterBulanTop}`;
-
-    // 1. Cek cache lokal jika bukan reload paksa
-    if (!forceReload && typeof window !== "undefined") {
-      const saved = localStorage.getItem(cacheKey);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          setAiAnalysis(parsed.analysis);
-          return;
-        } catch {
-          // fallback jika bukan JSON
-        }
-      }
-    }
-
-    try {
-      setLoadingAi(true);
-
-      // 2. OPTIMASI PAYLOAD: Saring hanya dataKeuangan (dashboard.detail) pada bulan aktif
-      const detailRingkas = dataKeuangan
-        .filter((item) => {
-          const val = Number(item[filterBulanTop]) || 0;
-          return val !== 0; // Hanya ambil akun yang ada transaksinya
-        })
-        .map((item) => ({
-          group: item.group || "-",
-          akun: item.account || "-",
-          ket: item.keterangan || "-",
-          nominal: Number(item[filterBulanTop]) || 0,
-        }));
-
-      // 3. Kirim payload ramping
-      const res = await fetch("/api/finance-ai", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          bulanDipilih: filterBulanTop,
-          detailKeuangan: detailRingkas,
-        }),
-      });
-
-      const json = await res.json();
-      if (json.success) {
-        setAiAnalysis(json.analysis);
-        if (typeof window !== "undefined") {
-          localStorage.setItem(
-            cacheKey,
-            JSON.stringify({
-              analysis: json.analysis,
-              timestamp: Date.now(),
-            })
-          );
-        }
-      } else {
-        setAiAnalysis("Gagal memuat analisa: " + (json.error || "Terjadi kendala jaringan."));
-      }
-    } catch (err: any) {
-      setAiAnalysis("Gagal memanggil API Gemini: " + err.message);
-    } finally {
-      setLoadingAi(false);
-    }
-  };
   // =========================================================
   // EXPORT IMAGE
   // =========================================================
@@ -491,8 +470,7 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
           BAGIAN ATAS: 3-CARD BERSIH & TIDAK BERTABRAKAN
       ===================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        
-        {/* CARD 1: TREN KEUANGAN (DIBERIKAN RUANG LEBAR 6-KOLOM AGAR TIDAK HIMPIT) */}
+        {/* CARD 1: TREN KEUANGAN */}
         <div className="lg:col-span-6 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2.5">
             <div>
@@ -515,10 +493,9 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
           </div>
         </div>
 
-       {/* CARD 2: TOP 5 PENGELUARAN (DILENGKAPI PILIHAN RUTIN / TIDAK RUTIN) */}
-       <div className="lg:col-span-3 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-sm flex flex-col justify-between">
+        {/* CARD 2: TOP 5 PENGELUARAN */}
+        <div className="lg:col-span-3 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-sm flex flex-col justify-between">
           <div>
-            {/* Header: Judul dan Dropdown Bulan */}
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-rose-600 flex items-center gap-1">
                 🔴 Top 5 Pengeluaran
@@ -536,7 +513,6 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
               </select>
             </div>
 
-            {/* Toggle Filter Kategori: Semua / Rutin / Tidak Rutin */}
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl mb-2.5">
               <button
                 type="button"
@@ -573,7 +549,6 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
               </button>
             </div>
 
-            {/* Chart Area */}
             <div className="h-[210px] w-full">
               {topPengeluaran.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
@@ -622,7 +597,7 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
           </div>
         </div>
 
-        {/* CARD 3: TOP 5 PENERIMAAN (3-KOLOM) */}
+        {/* CARD 3: TOP 5 PENERIMAAN */}
         <div className="lg:col-span-3 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -690,7 +665,6 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
             </div>
           </div>
         </div>
-
       </div>
 
       {/* =====================================================
@@ -995,10 +969,12 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
                           </tr>,
                           ...((expandedGroups[group.name] ?? true)
                             ? group.items.map((item, idx) => {
+                                const headerFlag = item.header?.toString().trim().toUpperCase();
+                                const isSummaryRow = headerFlag === "H" || headerFlag === "T";
                                 const rowBgClass =
-                                  item.header?.toString().trim().toUpperCase() === "H"
+                                  headerFlag === "H"
                                     ? "bg-yellow-100"
-                                    : item.header?.toString().trim().toUpperCase() === "T"
+                                    : headerFlag === "T"
                                     ? "bg-blue-100"
                                     : "bg-white";
 
@@ -1008,24 +984,42 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
                                       <div className="flex flex-col gap-1">
                                         <span
                                           className={`text-[11px] leading-4 break-words ${
-                                            item.header?.toString() === "T" ? "font-bold text-slate-800" : "text-slate-700"
+                                            headerFlag === "T" ? "font-bold text-slate-800" : "text-slate-700"
                                           }`}
                                         >
                                           {item.keterangan}
                                         </span>
                                       </div>
                                     </td>
-                                    {mobileMonths.map((bulan) => (
-                                      <td key={bulan.nama} className="w-1 whitespace-nowrap px-3 py-2.5 align-top text-right border-l border-slate-100/70">
-                                        <span
-                                          className={`text-[11px] leading-4 ${
-                                            item.header?.toString() === "T" ? "font-bold text-slate-800" : "text-slate-600"
+                                    {mobileMonths.map((bulan) => {
+                                      const isClickable = !isSummaryRow && Number(item[bulan.nama] || 0) !== 0;
+
+                                      return (
+                                        <td
+                                          key={bulan.nama}
+                                          onClick={() => {
+                                            if (isClickable) {
+                                              handleCellClick(bulan.nama, item.account, item.keterangan);
+                                            }
+                                          }}
+                                          className={`w-1 whitespace-nowrap px-3 py-2.5 align-top text-right border-l border-slate-100/70 ${
+                                            isClickable ? "cursor-pointer active:bg-blue-50" : ""
                                           }`}
                                         >
-                                          {formatRupiah(item[bulan.nama])}
-                                        </span>
-                                      </td>
-                                    ))}
+                                          <span
+                                            className={`text-[11px] leading-4 ${
+                                              headerFlag === "T"
+                                                ? "font-bold text-slate-800"
+                                                : isClickable
+                                                ? "text-blue-600 underline decoration-dotted underline-offset-2"
+                                                : "text-slate-600"
+                                            }`}
+                                          >
+                                            {formatRupiah(item[bulan.nama])}
+                                          </span>
+                                        </td>
+                                      );
+                                    })}
                                   </tr>
                                 );
                               })
@@ -1095,40 +1089,88 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
                             </tr>,
                             ...((expandedGroups[group.name] ?? true)
                               ? group.items.map((item, idx) => {
+                                  const headerFlag = item.header?.toString().trim().toUpperCase();
+                                  const isSummaryRow = headerFlag === "H" || headerFlag === "T";
                                   const rowBgClass =
-                                    item.header?.toString().trim().toUpperCase() === "H"
+                                    headerFlag === "H"
                                       ? "bg-yellow-100"
-                                      : item.header?.toString().trim().toUpperCase() === "T"
+                                      : headerFlag === "T"
                                       ? "bg-blue-100"
                                       : "bg-white";
 
                                   return (
                                     <tr key={`${group.name}-${idx}`} className={`${rowBgClass} hover:brightness-95 transition-all`}>
                                       <td className={`sticky left-0 z-20 ${rowBgClass} p-4 align-top w-[140px] min-w-[140px]`}>
-                                        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${item.header?.toString() === "T" ? "text-slate-800" : "text-slate-700"}`}>
+                                        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${headerFlag === "T" ? "text-slate-800" : "text-slate-700"}`}>
                                           {item.account}
                                         </span>
                                       </td>
                                       <td className={`sticky left-[140px] z-20 ${rowBgClass} p-4 align-top w-[240px] min-w-[240px] max-w-[240px] shadow-[3px_0_5px_-2px_rgba(0,0,0,0.1)]`}>
-                                        <span className={`inline-block break-words leading-relaxed ${item.header?.toString() === "T" ? "font-bold text-slate-800" : ""}`}>
+                                        <span className={`inline-block break-words leading-relaxed ${headerFlag === "T" ? "font-bold text-slate-800" : ""}`}>
                                           {item.keterangan}
                                         </span>
                                       </td>
+
                                       {selectedBulan === "all" ? (
-                                        listPilihanBulan.map((bulan) => (
-                                          <td key={bulan.nama} className="px-3 py-4 align-top text-right whitespace-nowrap border-l border-slate-100/60">
-                                            <span className={`text-[12px] leading-4 ${item.header?.toString() === "T" ? "font-bold text-slate-700" : "text-slate-600"}`}>
-                                              {formatRupiah(item[bulan.nama])}
+                                        listPilihanBulan.map((bulan) => {
+                                          const isClickable = !isSummaryRow && Number(item[bulan.nama] || 0) !== 0;
+
+                                          return (
+                                            <td
+                                              key={bulan.nama}
+                                              onClick={() => {
+                                                if (isClickable) {
+                                                  handleCellClick(bulan.nama, item.account, item.keterangan);
+                                                }
+                                              }}
+                                              title={isClickable ? `Lihat rincian ${item.keterangan} (${bulan.nama})` : undefined}
+                                              className={`px-3 py-4 align-top text-right whitespace-nowrap border-l border-slate-100/60 transition ${
+                                                isClickable ? "cursor-pointer hover:bg-blue-50/80" : ""
+                                              }`}
+                                            >
+                                              <span
+                                                className={`text-[12px] leading-4 ${
+                                                  headerFlag === "T"
+                                                    ? "font-bold text-slate-700"
+                                                    : isClickable
+                                                    ? "text-blue-600 hover:underline decoration-dotted underline-offset-4"
+                                                    : "text-slate-600"
+                                                }`}
+                                              >
+                                                {formatRupiah(item[bulan.nama])}
+                                              </span>
+                                            </td>
+                                          );
+                                        })
+                                      ) : (() => {
+                                        const isClickableSingle = !isSummaryRow && Number(item[selectedBulan] || 0) !== 0;
+
+                                        return (
+                                          <td
+                                            onClick={() => {
+                                              if (isClickableSingle) {
+                                                handleCellClick(selectedBulan, item.account, item.keterangan);
+                                              }
+                                            }}
+                                            title={isClickableSingle ? `Lihat rincian ${item.account} (${selectedBulan})` : undefined}
+                                            className={`px-3 py-4 align-top text-right whitespace-nowrap border-l border-slate-100/60 transition ${
+                                              isClickableSingle ? "cursor-pointer hover:bg-blue-50/80" : ""
+                                            }`}
+                                          >
+                                            <span
+                                              className={`text-[12px] leading-4 ${
+                                                headerFlag === "T"
+                                                  ? "font-bold text-slate-700"
+                                                  : isClickableSingle
+                                                  ? "text-blue-600 hover:underline decoration-dotted underline-offset-4"
+                                                  : "text-slate-600"
+                                              }`}
+                                            >
+                                              {formatRupiah(item[selectedBulan])}
                                             </span>
                                           </td>
-                                        ))
-                                      ) : (
-                                        <td className="px-3 py-4 align-top text-right whitespace-nowrap border-l border-slate-100/60">
-                                          <span className={`text-[12px] leading-4 ${item.header?.toString() === "T" ? "font-bold text-slate-700" : "text-slate-600"}`}>
-                                            {formatRupiah(item[selectedBulan])}
-                                          </span>
-                                        </td>
-                                      )}
+                                        );
+                                      })()}
                                     </tr>
                                   );
                                 })
@@ -1205,6 +1247,122 @@ const [filterTipePengeluaran, setFilterTipePengeluaran] = useState<"SEMUA" | "RU
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* =====================================================
+          MODAL DETAIL TRANSAKSI (SAAT CELL DIKLIK)
+      ===================================================== */}
+      {modalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+          onClick={() => setModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header Modal */}
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                  <FileText size={18} />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Detail Transaksi — {modalTitle.account}
+                    {modalTitle.keterangan ? ` (${modalTitle.keterangan})` : ""}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Periode: {modalTitle.bulan} {modalTitle.tahun} ({detailList.length} transaksi)
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Isi Tabel Rincian */}
+            <div className="flex-1 overflow-auto p-6">
+              {loadingDetail ? (
+                <div className="flex flex-col items-center justify-center py-12 text-slate-500 gap-2">
+                  <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
+                  <span className="text-sm">Mengambil rincian...</span>
+                </div>
+              ) : detailList.length === 0 ? (
+                <div className="py-12 text-center text-sm text-slate-500">
+                  Tidak ada rincian transaksi untuk <strong>{modalTitle.account}</strong> pada bulan{" "}
+                  <strong>
+                    {modalTitle.bulan} {modalTitle.tahun}
+                  </strong>
+                  .
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-600 uppercase">
+                      <tr>
+                        <th className="px-3.5 py-2.5">Tgl</th>
+                        <th className="px-3.5 py-2.5">Blok/Nama</th>
+                        <th className="px-3.5 py-2.5">Keterangan</th>
+                        <th className="px-3.5 py-2.5 text-right">Nominal</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {detailList.map((tx, idx) => (
+                        <tr key={idx} className="hover:bg-slate-50">
+                          <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-600">
+                            {tx.tanggal}
+                          </td>
+                          <td className="px-3.5 py-2.5">
+                          <div className="font-semibold text-slate-900 whitespace-nowrap">
+                            {tx.blok}
+                          </div>
+                              {tx.nama && tx.nama !== "-" && (
+                              <div className="text-[11px] font-normal text-slate-500">
+                              {tx.nama}
+                          </div>
+                            )}
+                          </td>
+                        
+                          <td className="px-3.5 py-2.5 text-slate-700">
+                            {tx.keterangan}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap text-slate-900">
+                            Rp {Number(tx.jumlah).toLocaleString("id-ID")}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Footer Modal */}
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-3.5">
+              <div className="text-xs text-slate-500">
+                Total Nominal:{" "}
+                <span className="text-sm font-bold text-slate-900">
+                  Rp {Number(detailTotal).toLocaleString("id-ID")}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

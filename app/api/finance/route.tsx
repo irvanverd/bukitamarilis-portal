@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
     action !== "getKeuanganList" && 
     action !== "getFinanceDashboardadmin" && 
     action !== "getWargaCompliance" && 
+    action !== "getDetailTransaksi" && 
     action !== "getFinanceSummary"
   ) {
     return NextResponse.json(
@@ -50,6 +51,7 @@ export async function GET(req: NextRequest) {
       const bulan = searchParams.get("bulan");
       const tahun = searchParams.get("tahun");
       const accType = searchParams.get("accType") || searchParams.get("acctype");
+      const account = searchParams.get("account");
       
       // Susun URL dengan meneruskan bulan, tahun, dan accType jika tersedia
       let url = `${API_URL}?action=${encodeURIComponent(action)}`;
@@ -61,6 +63,10 @@ export async function GET(req: NextRequest) {
       }
       if (accType) {
         url += `&accType=${encodeURIComponent(accType)}&acctype=${encodeURIComponent(accType)}`;
+      }
+
+      if (account) {
+        url += `&account=${encodeURIComponent(account)}`;
       }
 
     const res = await fetch(url, {
