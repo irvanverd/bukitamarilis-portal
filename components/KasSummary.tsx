@@ -7,18 +7,45 @@ interface KasData {
   pemasukan: number;
   pengeluaran: number;
   saldo: number;
+  periode: string;
   lastupdatetime: string;
   totalWarga: number;
   totalStatusHuni: number;
 }
 
+interface KasSummaryProps {
+  onOpenNotulen?: () => void;
+}
+
 const CACHE_KEY = "kas-summary";
 
-export default function KasSummary() {
+const BULAN_INDEX: Record<string, number> = {
+  januari: 1,
+  februari: 2,
+  maret: 3,
+  april: 4,
+  mei: 5,
+  juni: 6,
+  juli: 7,
+  agustus: 8,
+  september: 9,
+  oktober: 10,
+  november: 11,
+  desember: 12,
+};
+
+const isClosedFlag = (val: any): boolean => {
+  if (val === true || val === 1) return true;
+  const s = String(val ?? "").trim().toUpperCase();
+  return ["TRUE", "1", "Y", "YES", "CLOSE", "CLOSED", "V"].includes(s);
+};
+
+export default function KasSummary({ onOpenNotulen }: KasSummaryProps) {
   const [kas, setKas] = useState<KasData>({
     pemasukan: 0,
     pengeluaran: 0,
     saldo: 0,
+    periode: "-",
     lastupdatetime: "-",
     totalWarga: 0,
     totalStatusHuni: 0,
@@ -34,13 +61,9 @@ export default function KasSummary() {
       const cached = getClientCache<KasData>(CACHE_KEY);
 
       if (cached?.data) {
-        console.log(
-          "📦 KasSummary: menggunakan localStorage",
-          new Date(cached.timestamp)
-        );
-
         setKas({
           ...cached.data,
+          periode: cached.data.periode || "-",
           totalWarga: Number(cached.data.totalWarga ?? 0),
           totalStatusHuni: Number(cached.data.totalStatusHuni ?? 0),
         });
@@ -51,22 +74,16 @@ export default function KasSummary() {
       // 2. BACKGROUND REQUEST
       // =====================================================
       try {
-        console.log("🌐 KasSummary: mengambil data terbaru...");
-
         const controller = new AbortController();
-
         const timeout = setTimeout(() => {
           controller.abort();
         }, 10000);
 
         try {
-          const res = await fetch(
-            "/api/finance?action=getFinanceData",
-            {
-              cache: "no-store",
-              signal: controller.signal,
-            }
-          );
+          const res = await fetch("/api/finance?action=getFinanceData", {
+            cache: "no-store",
+            signal: controller.signal,
+          });
 
           if (!res.ok) {
             throw new Error(`HTTP ${res.status}`);
@@ -75,60 +92,45 @@ export default function KasSummary() {
           const json = await res.json();
 
           if (!json?.success) {
-            throw new Error(
-              json?.message ||
-                "Gagal mengambil data keuangan"
-            );
+            throw new Error(json?.message || "Gagal mengambil data keuangan");
           }
 
           const data = json.data;
-
           if (!Array.isArray(data)) {
-            throw new Error(
-              "Data kas bukan array"
-            );
+            throw new Error("Data kas bukan array");
           }
 
           // =====================================================
-          // 3. CARI BULAN BERJALAN
+          // 3. CARI PERIODE flagClose PALING TERAKHIR
           // =====================================================
-          const bulanIndonesia = [
-            "Januari",
-            "Februari",
-            "Maret",
-            "April",
-            "Mei",
-            "Juni",
-            "Juli",
-            "Agustus",
-            "September",
-            "Oktober",
-            "November",
-            "Desember",
-          ];
+          const closedItems = data
+            .filter((item: any) => isClosedFlag(item.flagClose ?? item.flagclose))
+            .sort((a: any, b: any) => {
+              const tahunA = Number(a.Tahun ?? a.tahun ?? 0);
+              const tahunB = Number(b.Tahun ?? b.tahun ?? 0);
+              if (tahunA !== tahunB) return tahunA - tahunB;
 
-          const now = new Date();
-          const currentYear = now.getFullYear();
-          const currentMonth = bulanIndonesia[now.getMonth()];
+              const bulanA =
+                BULAN_INDEX[String(a.bulan ?? "").trim().toLowerCase()] || 0;
+              const bulanB =
+                BULAN_INDEX[String(b.bulan ?? "").trim().toLowerCase()] || 0;
+              return bulanA - bulanB;
+            });
 
-          const kasBulanIni = data.find(
-            (item: any) => {
-              const tahun = Number(item.Tahun);
-              const bulan = String(item.bulan ?? "")
-                .trim()
-                .toLowerCase();
+          const latestClosed =
+            closedItems.length > 0 ? closedItems[closedItems.length - 1] : null;
 
-              return (
-                tahun === currentYear &&
-                bulan === currentMonth.toLowerCase()
-              );
-            }
-          );
+          const periodeLabel = latestClosed
+            ? `${String(latestClosed.bulan ?? "").trim()} ${String(
+                latestClosed.Tahun ?? latestClosed.tahun ?? ""
+              ).trim()}`.trim()
+            : "-";
 
           const result: KasData = {
-            pemasukan: Number(kasBulanIni?.pemasukan ?? 0),
-            pengeluaran: Number(kasBulanIni?.pengeluaran ?? 0),
-            saldo: Number(kasBulanIni?.saldo ?? 0),
+            pemasukan: Number(latestClosed?.pemasukan ?? 0),
+            pengeluaran: Number(latestClosed?.pengeluaran ?? 0),
+            saldo: Number(latestClosed?.saldo ?? 0),
+            periode: periodeLabel,
             lastupdatetime: json?.timestamp
               ? new Date(json.timestamp).toLocaleString("id-ID", {
                   dateStyle: "medium",
@@ -140,24 +142,15 @@ export default function KasSummary() {
           };
 
           // =====================================================
-          // 4. UPDATE STATE
+          // 4. UPDATE STATE & SIMPAN LOCALSTORAGE
           // =====================================================
           setKas(result);
-
-          // =====================================================
-          // 5. SIMPAN LOCALSTORAGE
-          // =====================================================
           saveClientCache(CACHE_KEY, result);
-
-          console.log("💾 KasSummary: localStorage diperbarui");
         } finally {
           clearTimeout(timeout);
         }
       } catch (error) {
-        console.warn(
-          "⚠️ KasSummary: server gagal, menggunakan cache",
-          error
-        );
+        console.warn("⚠️ KasSummary: server gagal, menggunakan cache", error);
       } finally {
         setLoading(false);
       }
@@ -183,7 +176,14 @@ export default function KasSummary() {
           emoji="👫"
         />
         <StatCard title="Kegiatan Bulan Ini" value="0" color="bg-yellow-50" emoji="📆" />
-        <StatCard title="Pengumuman Aktif" value="1" color="bg-red-50" emoji="📢" />
+        <StatCard
+          title="Pengumuman Aktif"
+          value="1"
+          color="bg-red-50"
+          emoji="📢"
+          onClick={onOpenNotulen}
+          hint="Klik lihat notulen →"
+        />
       </section>
 
       {/* RINGKASAN KAS RT */}
@@ -191,19 +191,21 @@ export default function KasSummary() {
         <div className="bg-background rounded-3xl shadow-sm border p-6">
           <div className="flex items-center justify-between mb-6">
             <div>
-              <h2 className="text-xl font-bold">
-                Ringkasan Kas RT
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl font-bold">Ringkasan Kas RT</h2>
+                {kas.periode && kas.periode !== "-" && (
+                  <span className="rounded-full bg-emerald-100 text-emerald-700 px-3 py-0.5 text-xs font-semibold">
+                    Periode {kas.periode}
+                  </span>
+                )}
+              </div>
 
-              <p className="text-slate-500 dark:text-slate-400">
+              <p className="text-slate-500 dark:text-slate-400 text-xs mt-1">
                 Last Update : {kas.lastupdatetime}
               </p>
             </div>
 
-            <a
-              href="/transparansi"
-              className="text-green-600 font-medium"
-            >
+            <a href="/transparansi" className="text-green-600 font-medium">
               Lihat Detail →
             </a>
           </div>
@@ -216,19 +218,19 @@ export default function KasSummary() {
 
           <div className="grid gap-4 md:grid-cols-3">
             <KasCard
-              title="Pemasukan bulan ini"
+              title={`Pemasukan (${kas.periode})`}
               value={kas.pemasukan}
               color="text-green-600"
             />
 
             <KasCard
-              title="Pengeluaran bulan ini"
+              title={`Pengeluaran (${kas.periode})`}
               value={kas.pengeluaran}
               color="text-red-600"
             />
 
             <KasCard
-              title="Saldo"
+              title={`Saldo Akhir (${kas.periode})`}
               value={kas.saldo}
               color="text-blue-600"
             />
@@ -244,17 +246,35 @@ function StatCard({
   value,
   color,
   emoji,
+  onClick,
+  hint,
 }: {
   title: string;
   value: string;
   color: string;
   emoji: string;
+  onClick?: () => void;
+  hint?: string;
 }) {
   return (
-    <div className={`${color} rounded-xl p-4 shadow-sm`}>
+    <div
+      onClick={onClick}
+      className={`${color} rounded-xl p-4 shadow-sm ${
+        onClick
+          ? "cursor-pointer hover:shadow-md hover:-translate-y-0.5 active:scale-[0.99] transition-all"
+          : ""
+      }`}
+    >
       <p className="text-gray-600">{title}</p>
       <h3 className="text-2xl font-semibold text-gray-900 mt-1">{value}</h3>
-      <div className="text-2xl mb-2">{emoji}</div>
+      <div className="flex items-center justify-between mt-1">
+        <span className="text-2xl">{emoji}</span>
+        {hint && (
+          <span className="text-[11px] font-semibold text-red-700 underline decoration-dotted underline-offset-2">
+            {hint}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -270,15 +290,10 @@ function KasCard({
 }) {
   return (
     <div className="border rounded-xl p-4 shadow-sm">
-      <p className="text-slate-500 dark:text-slate-400">
-        {title}
-      </p>
+      <p className="text-slate-500 dark:text-slate-400">{title}</p>
 
-      <h3
-        className={`text-2xl font-bold mt-2 ${color}`}
-      >
-        Rp{" "}
-        {Number(value).toLocaleString("id-ID")}
+      <h3 className={`text-2xl font-bold mt-2 ${color}`}>
+        Rp {Number(value).toLocaleString("id-ID")}
       </h3>
     </div>
   );

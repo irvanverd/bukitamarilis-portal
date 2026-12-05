@@ -381,8 +381,7 @@ useEffect(() => {
             return false;
           }
         }
-  
-        return true;
+
 
         if (filterStatus) {
           const st = (item.Status || "").trim().toLowerCase();
@@ -644,8 +643,8 @@ useEffect(() => {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs">
-  {/* Filter Bulan */}
-  <div>
+    {/* Filter Bulan */}
+    <div>
     <label className="text-[10px] text-slate-400 font-bold block mb-1">
       Periode Bulan
     </label>
