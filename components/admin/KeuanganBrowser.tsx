@@ -3,10 +3,8 @@
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Search,
-  Filter,
   Eye,
   Edit2,
-  Calendar,
   CheckCircle2,
   Clock,
   ArrowUpRight,
@@ -14,7 +12,10 @@ import {
   XCircle,
   RefreshCw,
   X,
-  Save,Upload, FileImage
+  Save,
+  ChevronDown,
+  ChevronRight,
+  Layers,
 } from "lucide-react";
 
 export interface KeuanganItem {
@@ -35,6 +36,22 @@ export interface KeuanganItem {
   Lampiran?: string;
   InvoiceNo?: string;
   [key: string]: any;
+}
+
+interface GroupedKeuanganRow {
+  groupKey: string;
+  isGrouped: boolean;
+  items: KeuanganItem[];
+  Tanggal: string;
+  Blok: string;
+  Nama: string;
+  Account: string;
+  AccountName: string;
+  Category: string;
+  CaraBayar: string;
+  Korwil: string;
+  totalAmount: number;
+  statuses: string[];
 }
 
 const NAMA_BULAN = [
@@ -143,14 +160,6 @@ const toIsoDateInput = (dateStr?: string) => {
   return `${yyyy}-${mm}-${dd}`;
 };
 
-const getTodayIsoString = () => {
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, "0");
-  const day = String(today.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-};
-
 const getFirstDayOfMonthIsoString = () => {
   const today = new Date();
   const year = today.getFullYear();
@@ -213,56 +222,69 @@ export default function KeuanganBrowser({
   const [filterStatus, setFilterStatus] = useState("");
   const [filterAccountName, setFilterAccountName] = useState("");
 
+  // Checkbox Group by TanggalBayar & Blok Rumah + State Expandable Rows
+  const [groupByTanggalBayar, setGroupByTanggalBayar] = useState<boolean>(false);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+
+  const toggleExpandGroup = (groupKey: string) => {
+    setExpandedGroups((prev) => ({
+      ...prev,
+      [groupKey]: !prev[groupKey],
+    }));
+  };
+
   // Modal Detail & Editing States
   const [selectedItem, setSelectedItem] = useState<KeuanganItem | null>(null);
   const [updatingRow, setUpdatingRow] = useState<number | null>(null);
   const [cancelingRow, setCancelingRow] = useState<boolean>(false);
 
-  // State khusus Form Edit (Tanggal Bayar, Lampiran, Keterangan)
+  // State khusus Form Edit (Tanggal Bayar, Lampiran Lookup File, Keterangan)
   const [isEditingModal, setIsEditingModal] = useState<boolean>(false);
   const [savingEdit, setSavingEdit] = useState<boolean>(false);
   const [editTanggal, setEditTanggal] = useState<string>("");
   const [editLampiran, setEditLampiran] = useState<string>("");
   const [editKeterangan, setEditKeterangan] = useState<string>("");
+  const [editFile, setEditFile] = useState<File | null>(null);
+  const [editFilePreview, setEditFilePreview] = useState<string>("");
 
-// Reset state file setiap kali modal dibuka/ditutup
-const openDetailModal = (item: KeuanganItem, startInEditMode = false) => {
-  const st = (item.Status || "").trim().toUpperCase();
-  const canEdit = st !== "C" && st !== "X";
+  const openDetailModal = (item: KeuanganItem, startInEditMode = false) => {
+    const st = (item.Status || "").trim().toUpperCase();
+    const canEdit = st !== "C" && st !== "X";
 
-  setSelectedItem(item);
-  setEditTanggal(toIsoDateInput(item.Tanggal));
-  setEditLampiran(item.Lampiran && item.Lampiran !== "-" ? String(item.Lampiran) : "");
-  setEditKeterangan(item.Keterangan ? String(item.Keterangan) : "");
-  setEditFile(null);
-  setEditFilePreview("");
-  setIsEditingModal(startInEditMode && canEdit);
-};
-
-const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-
-  // Batasi ukuran file maksimal 5 MB agar upload ke Apps Script lancar
-  if (file.size > 5 * 1024 * 1024) {
-    alert("Ukuran file maksimal 5 MB.");
-    e.target.value = "";
-    return;
-  }
-
-  setEditFile(file);
-
-  const reader = new FileReader();
-  reader.onload = () => {
-    setEditFilePreview(String(reader.result || ""));
+    setSelectedItem(item);
+    setEditTanggal(toIsoDateInput(item.Tanggal));
+    setEditLampiran(item.Lampiran && item.Lampiran !== "-" ? String(item.Lampiran) : "");
+    setEditKeterangan(item.Keterangan ? String(item.Keterangan) : "");
+    setEditFile(null);
+    setEditFilePreview("");
+    setIsEditingModal(startInEditMode && canEdit);
   };
-  reader.readAsDataURL(file);
-};
 
   const closeDetailModal = () => {
     if (savingEdit || cancelingRow) return;
     setSelectedItem(null);
     setIsEditingModal(false);
+    setEditFile(null);
+    setEditFilePreview("");
+  };
+
+  const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 5 * 1024 * 1024) {
+      alert("Ukuran file maksimal 5 MB.");
+      e.target.value = "";
+      return;
+    }
+
+    setEditFile(file);
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      setEditFilePreview(String(reader.result || ""));
+    };
+    reader.readAsDataURL(file);
   };
 
   // Fetch Data dari API Next.js / Apps Script
@@ -406,17 +428,6 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
           if (st !== filterStatus.trim().toLowerCase()) return false;
         }
 
-        if (searchQuery.trim()) {
-          const q2 = searchQuery.trim().toLowerCase();
-          const blok = (item.Blok || item.BlokID || "").toLowerCase();
-          const nama = (item.Nama || item.NamaWarga || "").toLowerCase();
-          const ket = (item.Keterangan || item.Uraian || "").toLowerCase();
-
-          if (!blok.includes(q2) && !nama.includes(q2) && !ket.includes(q2)) {
-            return false;
-          }
-        }
-
         return true;
       })
       .sort((a, b) => {
@@ -437,6 +448,62 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     filterAccountName,
     searchQuery,
   ]);
+
+  // Grouping berdasarkan Blok Rumah dan Tanggal Bayar saat checkbox aktif
+  const groupedDisplayData = useMemo<GroupedKeuanganRow[]>(() => {
+    if (!groupByTanggalBayar) return [];
+
+    const map = new Map<string, GroupedKeuanganRow>();
+
+    filteredData.forEach((item, idx) => {
+      const normTanggal = toIsoDateInput(item.Tanggal) || String(item.Tanggal || "").trim();
+      const normBlok = String(item.Blok || item.BlokID || "UMUM").trim().toUpperCase();
+
+      const hasValidKey = Boolean(normTanggal) || (normBlok && normBlok !== "UMUM");
+      const groupKey = hasValidKey
+        ? `${normTanggal || "-"}__${normBlok}`
+        : `SINGLE-${item.rowIndex || idx}`;
+
+      const statusUpper = String(item.Status || "").trim().toUpperCase();
+      const nominal = statusUpper === "X" ? 0 : Number(item.Amount ?? item.Nominal ?? 0) || 0;
+
+      if (!map.has(groupKey)) {
+        map.set(groupKey, {
+          groupKey,
+          isGrouped: false,
+          items: [item],
+          Tanggal: item.Tanggal || "-",
+          Blok: String(item.Blok || item.BlokID || "UMUM"),
+          Nama: String(item.Nama || item.NamaWarga || "-"),
+          Account: String(item.Account || item.account || "-"),
+          AccountName: String(item.AccountName || item.accname || "-"),
+          Category: String(item.Category || item.Kategori || "-"),
+          CaraBayar: String(item.CaraBayar || item.Metode || "-"),
+          Korwil: String(item.Korwil || ""),
+          totalAmount: nominal,
+          statuses: statusUpper ? [statusUpper] : [],
+        });
+      } else {
+        const existing = map.get(groupKey)!;
+        existing.items.push(item);
+        existing.isGrouped = existing.items.length > 1;
+        existing.totalAmount += nominal;
+
+        if (
+          (existing.Nama === "-" || !existing.Nama) &&
+          (item.Nama || item.NamaWarga)
+        ) {
+          existing.Nama = String(item.Nama || item.NamaWarga);
+        }
+
+        if (statusUpper && !existing.statuses.includes(statusUpper)) {
+          existing.statuses.push(statusUpper);
+        }
+      }
+    });
+
+    return Array.from(map.values());
+  }, [filteredData, groupByTanggalBayar]);
 
   const totalFilteredAmount = useMemo(() => {
     return filteredData.reduce((acc, item) => {
@@ -536,20 +603,19 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     }
   };
 
-  // Simpan Perubahan Edit (Tanggal Bayar, Lampiran, Keterangan)
+  // Simpan Perubahan Edit (Tanggal Bayar, Lampiran File, Keterangan)
   const handleSaveEditTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
-  
+
     const currentStatus = (selectedItem.Status || "").trim().toUpperCase();
     if (currentStatus === "C" || currentStatus === "X") {
       alert("Transaksi berstatus Reconcile (C) atau Cancel (X) tidak dapat diubah.");
       return;
     }
-  
+
     try {
       setSavingEdit(true);
-  
       const res = await fetch("/api/ipl", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -566,7 +632,7 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
           keterangan: editKeterangan.trim(),
         }),
       });
-  
+
       const resJson = await res.json();
       if (resJson.success) {
         const updatedLampiran = resJson.lampiranUrl || editLampiran.trim();
@@ -575,13 +641,13 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
           Lampiran: updatedLampiran,
           Keterangan: editKeterangan.trim(),
         };
-  
+
         setData((prev) =>
           prev.map((row) =>
             row.rowIndex === selectedItem.rowIndex ? { ...row, ...updatedFields } : row
           )
         );
-  
+
         setSelectedItem((prev) => (prev ? { ...prev, ...updatedFields } : null));
         setEditFile(null);
         setEditFilePreview("");
@@ -595,8 +661,6 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       setSavingEdit(false);
     }
   };
-  const [editFile, setEditFile] = useState<File | null>(null);
-  const [editFilePreview, setEditFilePreview] = useState<string>("");
 
   // Cancel Transaksi -> Ubah Status menjadi "X"
   const handleCancelTransaction = async (item: KeuanganItem) => {
@@ -709,16 +773,34 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
 
       {/* FILTER CONTROLS */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
-        {/* Row 1: Search text */}
-        <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-          <input
-            type="text"
-            placeholder="Cari Blok, Nama Warga, atau Keterangan transaksi..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-emerald-500 text-slate-800 dark:text-slate-100"
-          />
+        {/* Row 1: Search text + Checkbox Group by TanggalBayar */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+            <input
+              type="text"
+              placeholder="Cari Blok, Nama Warga, atau Keterangan transaksi..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-emerald-500 text-slate-800 dark:text-slate-100"
+            />
+          </div>
+
+          <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-emerald-50/60 dark:hover:bg-slate-800/80 cursor-pointer select-none transition shrink-0">
+            <input
+              type="checkbox"
+              checked={groupByTanggalBayar}
+              onChange={(e) => {
+                setGroupByTanggalBayar(e.target.checked);
+                setExpandedGroups({});
+              }}
+              className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 accent-emerald-600 cursor-pointer"
+            />
+            <Layers size={14} className="text-emerald-600 dark:text-emerald-400" />
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              Group By Blok & Tanggal
+            </span>
+          </label>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs">
@@ -874,10 +956,10 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
               <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300 border-separate border-spacing-0">
                 <thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <tr>
-                    <th className="sticky top-0 left-0 z-20 py-3.5 px-4 bg-slate-100 dark:bg-slate-800 border-b border-r border-slate-200 dark:border-slate-700 w-28 whitespace-nowrap shadow-[1px_0_0_0_rgba(0,0,0,0.05)]">
+                    <th className="sticky top-0 left-0 z-20 py-3.5 px-4 bg-slate-100 dark:bg-slate-800 border-b border-r border-slate-200 dark:border-slate-700 w-32 whitespace-nowrap shadow-[1px_0_0_0_rgba(0,0,0,0.05)]">
                       Tgl Transaksi
                     </th>
-                    <th className="sticky top-0 left-28 z-20 py-3.5 px-4 bg-slate-100 dark:bg-slate-800 border-b border-r border-slate-200 dark:border-slate-700 min-w-[160px] whitespace-nowrap shadow-[2px_0_4px_rgba(0,0,0,0.04)]">
+                    <th className="sticky top-0 left-32 z-20 py-3.5 px-4 bg-slate-100 dark:bg-slate-800 border-b border-r border-slate-200 dark:border-slate-700 min-w-[170px] whitespace-nowrap shadow-[2px_0_4px_rgba(0,0,0,0.04)]">
                       Unit / Nama
                     </th>
                     <th className="sticky top-0 z-10 py-3.5 px-4 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 whitespace-nowrap">
@@ -902,89 +984,356 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                 </thead>
 
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
-                  {filteredData.map((row) => {
-                    const rowStatus = (row.Status || "").trim().toUpperCase();
-                    const rowCanEdit = rowStatus !== "C" && rowStatus !== "X";
+                  {groupByTanggalBayar
+                    ? groupedDisplayData.map((grp) => {
+                        // Jika hanya 1 transaksi pada Tanggal + Blok ini, render baris normal
+                        if (!grp.isGrouped) {
+                          const row = grp.items[0];
+                          const rowStatus = (row.Status || "").trim().toUpperCase();
+                          const rowCanEdit = rowStatus !== "C" && rowStatus !== "X";
 
-                    return (
-                      <tr key={row.rowIndex} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition group">
-                        <td className="sticky left-0 z-10 py-3 px-4 font-mono font-medium bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800/60 border-r border-slate-100 dark:border-slate-800 shadow-[1px_0_0_0_rgba(0,0,0,0.05)] whitespace-nowrap">
-                          {formatDateDisplay(row.Tanggal)}
-                        </td>
-
-                        <td className="sticky left-28 z-10 py-3 px-4 bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800/60 border-r border-slate-100 dark:border-slate-800 shadow-[2px_0_4px_rgba(0,0,0,0.04)] whitespace-nowrap">
-                          <div className="font-bold text-slate-900 dark:text-white">
-                            {row.Blok || "UMUM"}
-                          </div>
-                          <div className="text-[11px] text-slate-400 truncate max-w-[150px]">
-                            {row.Nama || row.Keterangan}
-                          </div>
-                        </td>
-
-                        <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800">
-                          <div className="font-semibold text-slate-800 dark:text-slate-200">
-                            {row?.Account || row?.account} - {row?.AccountName || row?.accname}
-                          </div>
-                          <span className="text-[10px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-500 font-mono">
-                            {row.Keterangan}
-                          </span>
-                        </td>
-
-                        <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
-                          <span>{row.CaraBayar || "-"}</span>
-                          {row.Korwil && (
-                            <span className="block text-[10px] text-slate-400">Korwil: {row.Korwil}</span>
-                          )}
-                        </td>
-
-                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
-                          {formatRupiah(row.Amount || 0)}
-                        </td>
-
-                        <td className="py-3 px-4 text-center border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
-                          {renderStatusBadge(row.Status)}
-                        </td>
-
-                        <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
-                          <input
-                            type="date"
-                            value={row.ReconcileDate || ""}
-                            disabled={updatingRow === row.rowIndex}
-                            onChange={(e) => handleUpdateReconcileDate(row.rowIndex, e.target.value)}
-                            className="p-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none focus:border-emerald-500 disabled:opacity-50"
-                          />
-                        </td>
-
-                        <td className="sticky right-0 z-10 py-3 px-4 text-center bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800/60 border-l border-slate-100 dark:border-slate-800 shadow-[-2px_0_4px_rgba(0,0,0,0.04)] whitespace-nowrap">
-                          <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              onClick={() => openDetailModal(row, false)}
-                              title="Lihat Detail"
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-slate-800 transition"
+                          return (
+                            <tr
+                              key={grp.groupKey}
+                              className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition group"
                             >
-                              <Eye size={15} />
-                            </button>
-                            {rowCanEdit && (
-                              <button
-                                onClick={() => openDetailModal(row, true)}
-                                title="Edit Transaksi"
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-slate-800 transition"
-                              >
-                                <Edit2 size={15} />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                              <td className="sticky left-0 z-10 py-3 px-4 font-mono font-medium bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800/60 border-r border-slate-100 dark:border-slate-800 shadow-[1px_0_0_0_rgba(0,0,0,0.05)] whitespace-nowrap">
+                                {formatDateDisplay(row.Tanggal)}
+                              </td>
+
+                              <td className="sticky left-32 z-10 py-3 px-4 bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800/60 border-r border-slate-100 dark:border-slate-800 shadow-[2px_0_4px_rgba(0,0,0,0.04)] whitespace-nowrap">
+                                <div className="font-bold text-slate-900 dark:text-white">
+                                  {row.Blok || "UMUM"}
+                                </div>
+                                <div className="text-[11px] text-slate-400 truncate max-w-[150px]">
+                                  {row.Nama || row.Keterangan}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800">
+                                <div className="font-semibold text-slate-800 dark:text-slate-200">
+                                  {row?.Account || row?.account} - {row?.AccountName || row?.accname}
+                                </div>
+                                <span className="text-[10px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-500 font-mono">
+                                  {row.Keterangan}
+                                </span>
+                              </td>
+
+                              <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                <span>{row.CaraBayar || "-"}</span>
+                                {row.Korwil && (
+                                  <span className="block text-[10px] text-slate-400">
+                                    Korwil: {row.Korwil}
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                {formatRupiah(row.Amount || 0)}
+                              </td>
+
+                              <td className="py-3 px-4 text-center border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                {renderStatusBadge(row.Status)}
+                              </td>
+
+                              <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                <input
+                                  type="date"
+                                  value={row.ReconcileDate || ""}
+                                  disabled={updatingRow === row.rowIndex}
+                                  onChange={(e) =>
+                                    handleUpdateReconcileDate(row.rowIndex, e.target.value)
+                                  }
+                                  className="p-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none focus:border-emerald-500 disabled:opacity-50"
+                                />
+                              </td>
+
+                              <td className="sticky right-0 z-10 py-3 px-4 text-center bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800/60 border-l border-slate-100 dark:border-slate-800 shadow-[-2px_0_4px_rgba(0,0,0,0.04)] whitespace-nowrap">
+                                <div className="flex items-center justify-center gap-1.5">
+                                  <button
+                                    onClick={() => openDetailModal(row, false)}
+                                    title="Lihat Detail"
+                                    className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-slate-800 transition"
+                                  >
+                                    <Eye size={15} />
+                                  </button>
+                                  {rowCanEdit && (
+                                    <button
+                                      onClick={() => openDetailModal(row, true)}
+                                      title="Edit Transaksi"
+                                      className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-slate-800 transition"
+                                    >
+                                      <Edit2 size={15} />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        }
+
+                        // Jika > 1 transaksi pada Tanggal Bayar & Blok yang sama -> Parent Row + Expandable Child Rows
+                        const isExpanded = Boolean(expandedGroups[grp.groupKey]);
+                        const uniqueAccounts = Array.from(
+                          new Set(
+                            grp.items
+                              .map((it) => `${it.Account || ""} - ${it.AccountName || ""}`.trim())
+                              .filter((s) => s !== "-")
+                          )
+                        );
+
+                        return (
+                          <React.Fragment key={grp.groupKey}>
+                            {/* BARIS HEADER GROUP (KLIK UNTUK EXPAND) */}
+                            <tr
+                              onClick={() => toggleExpandGroup(grp.groupKey)}
+                              className="bg-emerald-50/40 hover:bg-emerald-50/80 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/35 cursor-pointer transition group"
+                            >
+                              <td className="sticky left-0 z-10 py-3 px-4 font-mono font-bold bg-emerald-50/90 group-hover:bg-emerald-100/80 dark:bg-slate-900 dark:group-hover:bg-slate-800 border-r border-slate-100 dark:border-slate-800 shadow-[1px_0_0_0_rgba(0,0,0,0.05)] whitespace-nowrap">
+                                <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                                  {isExpanded ? (
+                                    <ChevronDown size={15} className="shrink-0" />
+                                  ) : (
+                                    <ChevronRight size={15} className="shrink-0" />
+                                  )}
+                                  <span>{formatDateDisplay(grp.Tanggal)}</span>
+                                </div>
+                              </td>
+
+                              <td className="sticky left-32 z-10 py-3 px-4 bg-emerald-50/90 group-hover:bg-emerald-100/80 dark:bg-slate-900 dark:group-hover:bg-slate-800 border-r border-slate-100 dark:border-slate-800 shadow-[2px_0_4px_rgba(0,0,0,0.04)] whitespace-nowrap">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-bold text-slate-900 dark:text-white">
+                                    {grp.Blok}
+                                  </span>
+                                  <span className="inline-flex items-center rounded-full bg-blue-600 text-white px-2 py-0.5 text-[10px] font-bold">
+                                    {grp.items.length} item transaksi
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 truncate max-w-[160px]">
+                                  {grp.Nama}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800">
+                                <div className="font-semibold text-slate-800 dark:text-slate-200">
+                                  {uniqueAccounts.join(", ")}
+                                </div>
+                                <span className="text-[10px] text-blue-600 dark:text-blue-400 font-semibold">
+                                  Klik baris untuk {isExpanded ? "menutup" : "melihat"} rincian {grp.items.length} transaksi
+                                </span>
+                              </td>
+
+                              <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                <span>{grp.CaraBayar}</span>
+                                {grp.Korwil && (
+                                  <span className="block text-[10px] text-slate-400">
+                                    Korwil: {grp.Korwil}
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-4 text-right font-mono font-black text-emerald-700 dark:text-emerald-400 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                {formatRupiah(grp.totalAmount)}
+                              </td>
+
+                              <td className="py-3 px-4 text-center border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                <div className="flex flex-wrap items-center justify-center gap-1">
+                                  {grp.statuses.map((st) => (
+                                    <React.Fragment key={st}>{renderStatusBadge(st)}</React.Fragment>
+                                  ))}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 italic whitespace-nowrap">
+                                Expand untuk edit reconcile
+                              </td>
+
+                              <td className="sticky right-0 z-10 py-3 px-4 text-center bg-emerald-50/90 group-hover:bg-emerald-100/80 dark:bg-slate-900 dark:group-hover:bg-slate-800 border-l border-slate-100 dark:border-slate-800 shadow-[-2px_0_4px_rgba(0,0,0,0.04)] whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleExpandGroup(grp.groupKey);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1 text-[11px] font-bold transition"
+                                >
+                                  {isExpanded ? "Tutup" : `Expand (${grp.items.length})`}
+                                </button>
+                              </td>
+                            </tr>
+
+                            {/* BARIS RINCIAN ANAK SAAT TER-EXPAND */}
+                            {isExpanded &&
+                              grp.items.map((child, cIdx) => {
+                                const childStatus = (child.Status || "").trim().toUpperCase();
+                                const childCanEdit = childStatus !== "C" && childStatus !== "X";
+
+                                return (
+                                  <tr
+                                    key={`${grp.groupKey}-child-${child.rowIndex || cIdx}`}
+                                    className="bg-slate-50/90 hover:bg-slate-100/80 dark:bg-slate-800/40 dark:hover:bg-slate-800/70 transition"
+                                  >
+                                    <td className="sticky left-0 z-10 py-2.5 pl-8 pr-4 font-mono text-[11px] text-slate-400 bg-slate-50 dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                      ↳ #{cIdx + 1}
+                                    </td>
+
+                                    <td className="sticky left-32 z-10 py-2.5 px-4 bg-slate-50 dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                      <span className="text-[11px] font-mono text-slate-500">
+                                        {child.InvoiceNo || child.TransId || `Row #${child.rowIndex}`}
+                                      </span>
+                                    </td>
+
+                                    <td className="py-2.5 px-4 border-b border-slate-100 dark:border-slate-800">
+                                      <div className="font-semibold text-slate-700 dark:text-slate-200">
+                                        {child?.Account || child?.account} -{" "}
+                                        {child?.AccountName || child?.accname}
+                                      </div>
+                                      <span className="text-[10px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 rounded text-slate-600 dark:text-slate-300 font-mono">
+                                        {child.Keterangan || "-"}
+                                      </span>
+                                    </td>
+
+                                    <td className="py-2.5 px-4 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap text-slate-500">
+                                      {child.CaraBayar || "-"}
+                                    </td>
+
+                                    <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-800 dark:text-slate-200 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                      {formatRupiah(child.Amount || 0)}
+                                    </td>
+
+                                    <td className="py-2.5 px-4 text-center border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                      {renderStatusBadge(child.Status)}
+                                    </td>
+
+                                    <td className="py-2.5 px-4 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                      <input
+                                        type="date"
+                                        value={child.ReconcileDate || ""}
+                                        disabled={updatingRow === child.rowIndex}
+                                        onChange={(e) =>
+                                          handleUpdateReconcileDate(child.rowIndex, e.target.value)
+                                        }
+                                        className="p-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none focus:border-emerald-500 disabled:opacity-50"
+                                      />
+                                    </td>
+
+                                    <td className="sticky right-0 z-10 py-2.5 px-4 text-center bg-slate-50 dark:bg-slate-900 border-l border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                                      <div className="flex items-center justify-center gap-1.5">
+                                        <button
+                                          onClick={() => openDetailModal(child, false)}
+                                          title="Lihat Detail"
+                                          className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-slate-800 transition"
+                                        >
+                                          <Eye size={14} />
+                                        </button>
+                                        {childCanEdit && (
+                                          <button
+                                            onClick={() => openDetailModal(child, true)}
+                                            title="Edit Transaksi"
+                                            className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-slate-800 transition"
+                                          >
+                                            <Edit2 size={14} />
+                                          </button>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                          </React.Fragment>
+                        );
+                      })
+                    : filteredData.map((row) => {
+                        const rowStatus = (row.Status || "").trim().toUpperCase();
+                        const rowCanEdit = rowStatus !== "C" && rowStatus !== "X";
+
+                        return (
+                          <tr
+                            key={row.rowIndex}
+                            className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition group"
+                          >
+                            <td className="sticky left-0 z-10 py-3 px-4 font-mono font-medium bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800/60 border-r border-slate-100 dark:border-slate-800 shadow-[1px_0_0_0_rgba(0,0,0,0.05)] whitespace-nowrap">
+                              {formatDateDisplay(row.Tanggal)}
+                            </td>
+
+                            <td className="sticky left-32 z-10 py-3 px-4 bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800/60 border-r border-slate-100 dark:border-slate-800 shadow-[2px_0_4px_rgba(0,0,0,0.04)] whitespace-nowrap">
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {row.Blok || "UMUM"}
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate max-w-[150px]">
+                                {row.Nama || row.Keterangan}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800">
+                              <div className="font-semibold text-slate-800 dark:text-slate-200">
+                                {row?.Account || row?.account} - {row?.AccountName || row?.accname}
+                              </div>
+                              <span className="text-[10px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-500 font-mono">
+                                {row.Keterangan}
+                              </span>
+                            </td>
+
+                            <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                              <span>{row.CaraBayar || "-"}</span>
+                              {row.Korwil && (
+                                <span className="block text-[10px] text-slate-400">
+                                  Korwil: {row.Korwil}
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                              {formatRupiah(row.Amount || 0)}
+                            </td>
+
+                            <td className="py-3 px-4 text-center border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                              {renderStatusBadge(row.Status)}
+                            </td>
+
+                            <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                              <input
+                                type="date"
+                                value={row.ReconcileDate || ""}
+                                disabled={updatingRow === row.rowIndex}
+                                onChange={(e) =>
+                                  handleUpdateReconcileDate(row.rowIndex, e.target.value)
+                                }
+                                className="p-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none focus:border-emerald-500 disabled:opacity-50"
+                              />
+                            </td>
+
+                            <td className="sticky right-0 z-10 py-3 px-4 text-center bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800/60 border-l border-slate-100 dark:border-slate-800 shadow-[-2px_0_4px_rgba(0,0,0,0.04)] whitespace-nowrap">
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  onClick={() => openDetailModal(row, false)}
+                                  title="Lihat Detail"
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-slate-800 transition"
+                                >
+                                  <Eye size={15} />
+                                </button>
+                                {rowCanEdit && (
+                                  <button
+                                    onClick={() => openDetailModal(row, true)}
+                                    title="Edit Transaksi"
+                                    className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-slate-800 transition"
+                                  >
+                                    <Edit2 size={15} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                 </tbody>
 
                 {!loading && filteredData.length > 0 && (
                   <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-200 bg-slate-50/95 text-xs font-black backdrop-blur-sm dark:border-slate-700 dark:bg-slate-800/95">
                     <tr>
-                      <td colSpan={5} className="px-4 py-3.5 text-slate-700 dark:text-slate-200">
-                        Total ({filteredData.length} transaksi)
+                      <td colSpan={4} className="px-4 py-3.5 text-slate-700 dark:text-slate-200">
+                        Total ({filteredData.length} transaksi
+                        {groupByTanggalBayar ? ` • ${groupedDisplayData.length} grup` : ""})
                       </td>
                       <td className="px-4 py-3.5 text-right font-mono text-sm font-black text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                         {formatRupiah(totalFilteredAmount)}
@@ -997,7 +1346,9 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
             </div>
           </div>
 
-          {/* 2. TAMPILAN MOBILE */}
+          {/* ========================================================= */}
+          {/* 2. TAMPILAN MOBILE                                        */}
+          {/* ========================================================= */}
           <div className="block md:hidden overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[11px]">
@@ -1011,100 +1362,211 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredData.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="px-3 py-8 text-center text-slate-400">
-                        Tidak ada data transaksi yang sesuai filter.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredData.map((item, idx) => {
-                      const catUpper = (item.Category || item.Kategori || "").trim().toUpperCase();
-                      const isOut = catUpper === "OUT" || catUpper === "PENGELUARAN" || catUpper === "KELUAR";
-                      const statusText = (item.Status || "-").trim();
-                      const isVerified =
-                        statusText.toLowerCase().includes("verif") ||
-                        statusText.toLowerCase().includes("reconcil") ||
-                        statusText.toLowerCase().includes("lunas") ||
-                        statusText.toLowerCase().includes("valid");
+                  {groupByTanggalBayar
+                    ? groupedDisplayData.map((grp) => {
+                        const isExpanded = Boolean(expandedGroups[grp.groupKey]);
 
-                      return (
-                        <tr
-                          key={item.ID || item.id || idx}
-                          onClick={() => openDetailModal(item, false)}
-                          className="active:bg-slate-50 dark:active:bg-slate-800/60"
-                        >
-                          <td className="px-2.5 py-3 align-top whitespace-nowrap text-slate-600 dark:text-slate-300 font-medium">
-                            {item.Tanggal || "-"}
-                          </td>
+                        if (!grp.isGrouped) {
+                          const item = grp.items[0];
+                          const catUpper = (item.Category || item.Kategori || "").trim().toUpperCase();
+                          const isOut =
+                            catUpper === "OUT" ||
+                            catUpper === "PENGELUARAN" ||
+                            catUpper === "KELUAR";
 
-                          <td className="px-2.5 py-3 align-top">
-                            {item.Blok || item.BlokID ? (
-                              <span className="inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                                {item.Blok || item.BlokID}
-                              </span>
-                            ) : null}
-                            <p className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100 line-clamp-2 leading-tight">
-                              {item.Nama || item.NamaWarga || item.Keterangan || "-"}
-                            </p>
-                          </td>
-
-                          <td className="px-2.5 py-3 align-top">
-                            <p className="font-bold text-slate-700 dark:text-slate-200 leading-tight">
-                              {item.Category || item.Kategori || (isOut ? "Pengeluaran" : "IPL")}
-                            </p>
-                            <span
-                              className={`mt-1 inline-block rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
-                                isVerified
-                                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                  : "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
-                              }`}
+                          return (
+                            <tr
+                              key={grp.groupKey}
+                              onClick={() => openDetailModal(item, false)}
+                              className="active:bg-slate-50 dark:active:bg-slate-800/60"
                             >
-                              {renderStatusBadge(item.Status)}
-                            </span>
-                          </td>
+                              <td className="px-2.5 py-3 align-top whitespace-nowrap text-slate-600 dark:text-slate-300 font-medium">
+                                {formatDateDisplay(item.Tanggal)}
+                              </td>
+                              <td className="px-2.5 py-3 align-top">
+                                {item.Blok || item.BlokID ? (
+                                  <span className="inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                    {item.Blok || item.BlokID}
+                                  </span>
+                                ) : null}
+                                <p className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100 line-clamp-2 leading-tight">
+                                  {item.Nama || item.NamaWarga || item.Keterangan || "-"}
+                                </p>
+                              </td>
+                              <td className="px-2.5 py-3 align-top">
+                                <p className="font-bold text-slate-700 dark:text-slate-200 leading-tight">
+                                  {item.Category || item.Kategori || (isOut ? "Pengeluaran" : "IPL")}
+                                </p>
+                                <div className="mt-1">{renderStatusBadge(item.Status)}</div>
+                              </td>
+                              <td className="px-2.5 py-3 align-top">
+                                <p className="font-bold text-slate-700 dark:text-slate-200 leading-tight">
+                                  {item?.Account || item?.account} - {item?.AccountName || item?.accname}
+                                </p>
+                              </td>
+                              <td className="px-2.5 py-3 align-top text-right whitespace-nowrap">
+                                <p className="text-[10px] text-slate-400">
+                                  {item.CaraBayar || item.Metode || "-"}
+                                </p>
+                                <p
+                                  className={`mt-0.5 font-extrabold ${
+                                    isOut
+                                      ? "text-rose-600 dark:text-rose-400"
+                                      : "text-emerald-600 dark:text-emerald-400"
+                                  }`}
+                                >
+                                  {formatRupiah(Number(item.Nominal || item.Amount || 0))}
+                                </p>
+                              </td>
+                            </tr>
+                          );
+                        }
 
-                          <td className="px-2.5 py-3 align-top">
-                            <p className="font-bold text-slate-700 dark:text-slate-200 leading-tight">
-                              {item?.Account || item?.account} - {item?.AccountName || item?.accname}
-                            </p>
-                          </td>
-
-                          <td className="px-2.5 py-3 align-top text-right whitespace-nowrap">
-                            <p className="text-[10px] text-slate-400">
-                              {item.CaraBayar || item.Metode || "-"}
-                            </p>
-                            <p
-                              className={`mt-0.5 font-extrabold ${
-                                isOut
-                                  ? "text-rose-600 dark:text-rose-400"
-                                  : "text-emerald-600 dark:text-emerald-400"
-                              }`}
+                        return (
+                          <React.Fragment key={grp.groupKey}>
+                            {/* Parent Row Mobile (Klik untuk Expand) */}
+                            <tr
+                              onClick={() => toggleExpandGroup(grp.groupKey)}
+                              className="bg-emerald-50/50 dark:bg-emerald-950/25 cursor-pointer"
                             >
-                              {new Intl.NumberFormat("id-ID", {
-                                style: "currency",
-                                currency: "IDR",
-                                maximumFractionDigits: 0,
-                              }).format(Number(item.Nominal || item.Amount || 0))}
-                            </p>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
+                              <td className="px-2.5 py-3 align-top whitespace-nowrap text-emerald-700 dark:text-emerald-300 font-bold">
+                                <div className="flex items-center gap-1">
+                                  {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                  <span>{formatDateDisplay(grp.Tanggal)}</span>
+                                </div>
+                              </td>
+                              <td className="px-2.5 py-3 align-top">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                                    {grp.Blok}
+                                  </span>
+                                  <span className="inline-block rounded-full bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                                    {grp.items.length} item
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">
+                                  {grp.Nama}
+                                </p>
+                              </td>
+                              <td className="px-2.5 py-3 align-top">
+                                <p className="font-bold text-slate-700 dark:text-slate-200">
+                                  {grp.Category}
+                                </p>
+                                <span className="text-[10px] text-blue-600 font-semibold">
+                                  {isExpanded ? "Tutup rincian" : "Ketuk expand"}
+                                </span>
+                              </td>
+                              <td className="px-2.5 py-3 align-top">
+                                <p className="font-semibold text-slate-700 dark:text-slate-200">
+                                  {grp.Account} - {grp.AccountName}
+                                </p>
+                              </td>
+                              <td className="px-2.5 py-3 align-top text-right whitespace-nowrap">
+                                <p className="text-[10px] text-slate-400">{grp.CaraBayar}</p>
+                                <p className="mt-0.5 font-black text-emerald-700 dark:text-emerald-400">
+                                  {formatRupiah(grp.totalAmount)}
+                                </p>
+                              </td>
+                            </tr>
+
+                            {/* Child Rows Mobile saat Ter-expand */}
+                            {isExpanded &&
+                              grp.items.map((child, cIdx) => (
+                                <tr
+                                  key={`${grp.groupKey}-mchild-${child.rowIndex || cIdx}`}
+                                  onClick={() => openDetailModal(child, false)}
+                                  className="bg-slate-50/90 dark:bg-slate-800/50 active:bg-slate-100"
+                                >
+                                  <td className="pl-5 pr-2 py-2.5 align-top whitespace-nowrap text-slate-400 font-mono">
+                                    ↳ #{cIdx + 1}
+                                  </td>
+                                  <td className="px-2 py-2.5 align-top" colSpan={2}>
+                                    <p className="font-semibold text-slate-700 dark:text-slate-200">
+                                      {child.Keterangan || child.Nama || "-"}
+                                    </p>
+                                    <div className="mt-0.5">{renderStatusBadge(child.Status)}</div>
+                                  </td>
+                                  <td className="px-2 py-2.5 align-top text-slate-600 dark:text-slate-300">
+                                    {child?.Account || child?.account} - {child?.AccountName || child?.accname}
+                                  </td>
+                                  <td className="px-2.5 py-2.5 align-top text-right whitespace-nowrap font-bold text-slate-800 dark:text-slate-100">
+                                    {formatRupiah(Number(child.Nominal || child.Amount || 0))}
+                                  </td>
+                                </tr>
+                              ))}
+                          </React.Fragment>
+                        );
+                      })
+                    : filteredData.map((item, idx) => {
+                        const catUpper = (item.Category || item.Kategori || "").trim().toUpperCase();
+                        const isOut =
+                          catUpper === "OUT" ||
+                          catUpper === "PENGELUARAN" ||
+                          catUpper === "KELUAR";
+
+                        return (
+                          <tr
+                            key={item.ID || item.id || idx}
+                            onClick={() => openDetailModal(item, false)}
+                            className="active:bg-slate-50 dark:active:bg-slate-800/60"
+                          >
+                            <td className="px-2.5 py-3 align-top whitespace-nowrap text-slate-600 dark:text-slate-300 font-medium">
+                              {formatDateDisplay(item.Tanggal)}
+                            </td>
+
+                            <td className="px-2.5 py-3 align-top">
+                              {item.Blok || item.BlokID ? (
+                                <span className="inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                  {item.Blok || item.BlokID}
+                                </span>
+                              ) : null}
+                              <p className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100 line-clamp-2 leading-tight">
+                                {item.Nama || item.NamaWarga || item.Keterangan || "-"}
+                              </p>
+                            </td>
+
+                            <td className="px-2.5 py-3 align-top">
+                              <p className="font-bold text-slate-700 dark:text-slate-200 leading-tight">
+                                {item.Category || item.Kategori || (isOut ? "Pengeluaran" : "IPL")}
+                              </p>
+                              <div className="mt-1">{renderStatusBadge(item.Status)}</div>
+                            </td>
+
+                            <td className="px-2.5 py-3 align-top">
+                              <p className="font-bold text-slate-700 dark:text-slate-200 leading-tight">
+                                {item?.Account || item?.account} - {item?.AccountName || item?.accname}
+                              </p>
+                            </td>
+
+                            <td className="px-2.5 py-3 align-top text-right whitespace-nowrap">
+                              <p className="text-[10px] text-slate-400">
+                                {item.CaraBayar || item.Metode || "-"}
+                              </p>
+                              <p
+                                className={`mt-0.5 font-extrabold ${
+                                  isOut
+                                    ? "text-rose-600 dark:text-rose-400"
+                                    : "text-emerald-600 dark:text-emerald-400"
+                                }`}
+                              >
+                                {formatRupiah(Number(item.Nominal || item.Amount || 0))}
+                              </p>
+                            </td>
+                          </tr>
+                        );
+                      })}
                 </tbody>
                 {!loading && filteredData.length > 0 && (
                   <tfoot className="border-t-2 border-slate-200 bg-emerald-50/90 text-[11px] font-black dark:border-slate-700 dark:bg-slate-800/95">
                     <tr>
-                      <td colSpan={2} className="px-2.5 py-3 text-slate-700 dark:text-slate-200">
+                      <td colSpan={3} className="px-2.5 py-3 text-slate-700 dark:text-slate-200">
                         Total ({filteredData.length} transaksi)
                       </td>
-                      <td colSpan={2} className="px-2.5 py-3 text-right font-mono text-xs font-black text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
-                        {new Intl.NumberFormat("id-ID", {
-                          style: "currency",
-                          currency: "IDR",
-                          maximumFractionDigits: 0,
-                        }).format(totalFilteredAmount)}
+                      <td
+                        colSpan={2}
+                        className="px-2.5 py-3 text-right font-mono text-xs font-black text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+                      >
+                        {formatRupiah(totalFilteredAmount)}
                       </td>
                     </tr>
                   </tfoot>
@@ -1209,7 +1671,11 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                         )}
                         <input
                           type="date"
-                          value={selectedItem.ReconcileDate ? String(selectedItem.ReconcileDate).split("T")[0] : ""}
+                          value={
+                            selectedItem.ReconcileDate
+                              ? String(selectedItem.ReconcileDate).split("T")[0]
+                              : ""
+                          }
                           disabled={updatingRow === selectedItem.rowIndex}
                           onChange={(e) =>
                             handleUpdateReconcileDate(selectedItem.rowIndex, e.target.value)
@@ -1260,62 +1726,61 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                   </div>
 
                   <div>
-  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-    Lampiran / Bukti Bayar (Gambar atau PDF, Maks. 5MB)
-  </label>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      Lampiran / Bukti Bayar (Gambar atau PDF, Maks. 5MB)
+                    </label>
 
-  <label className="flex flex-col items-center justify-center gap-1.5 w-full rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-3 text-center cursor-pointer hover:border-sky-500 hover:bg-sky-50/40 dark:hover:bg-slate-800/60 transition">
-    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-600 dark:text-sky-400">
-      📎 {editFile ? "Ganti File Lampiran" : "Pilih File dari Perangkat"}
-    </span>
-    <span className="text-[11px] text-slate-500 truncate max-w-full">
-      {editFile
-        ? `${editFile.name} (${(editFile.size / 1024).toFixed(0)} KB)`
-        : editLampiran
-        ? "File lampiran lama sudah tersimpan (klik untuk mengganti)"
-        : "Format: JPG, PNG, WEBP, atau PDF"}
-    </span>
-    <input
-      type="file"
-      accept="image/*,application/pdf"
-      onChange={handleLampiranFileChange}
-      className="hidden"
-    />
-  </label>
+                    <label className="flex flex-col items-center justify-center gap-1.5 w-full rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-3 text-center cursor-pointer hover:border-sky-500 hover:bg-sky-50/40 dark:hover:bg-slate-800/60 transition">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-600 dark:text-sky-400">
+                        📎 {editFile ? "Ganti File Lampiran" : "Pilih File dari Perangkat"}
+                      </span>
+                      <span className="text-[11px] text-slate-500 truncate max-w-full">
+                        {editFile
+                          ? `${editFile.name} (${(editFile.size / 1024).toFixed(0)} KB)`
+                          : editLampiran
+                          ? "File lampiran lama sudah tersimpan (klik untuk mengganti)"
+                          : "Format: JPG, PNG, WEBP, atau PDF"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        onChange={handleLampiranFileChange}
+                        className="hidden"
+                      />
+                    </label>
 
-  {/* Preview file baru yang dipilih */}
-  {editFile && editFilePreview && (
-    <div className="mt-2 relative rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2">
-      <div className="flex items-center justify-between mb-1.5">
-        <span className="text-[10px] font-bold text-emerald-600">
-          Preview File Baru:
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            setEditFile(null);
-            setEditFilePreview("");
-          }}
-          className="text-[10px] font-bold text-rose-500 hover:underline"
-        >
-          Batalkan File Baru
-        </button>
-      </div>
+                    {editFile && editFilePreview && (
+                      <div className="mt-2 relative rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2">
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-[10px] font-bold text-emerald-600">
+                            Preview File Baru:
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditFile(null);
+                              setEditFilePreview("");
+                            }}
+                            className="text-[10px] font-bold text-rose-500 hover:underline"
+                          >
+                            Batalkan File Baru
+                          </button>
+                        </div>
 
-      {editFile.type.startsWith("image/") ? (
-        <img
-          src={editFilePreview}
-          alt="Preview Lampiran Baru"
-          className="max-h-40 w-auto mx-auto rounded-lg object-contain"
-        />
-      ) : (
-        <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono py-2 text-center">
-          📄 {editFile.name}
-        </div>
-      )}
-    </div>
-  )}
-</div>
+                        {editFile.type.startsWith("image/") ? (
+                          <img
+                            src={editFilePreview}
+                            alt="Preview Lampiran Baru"
+                            className="max-h-40 w-auto mx-auto rounded-lg object-contain"
+                          />
+                        ) : (
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono py-2 text-center">
+                            📄 {editFile.name}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
@@ -1331,7 +1796,7 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                 </form>
               ) : (
                 <>
-                  {/* Keterangan & Payment Info (Mode Baca) */}
+                  {/* Keterangan & Payment Info */}
                   {(selectedItem.Keterangan || selectedItem.PaymentInfo) && (
                     <div className="space-y-1.5">
                       <span className="text-[10px] font-bold text-slate-400 block uppercase tracking-wider">
@@ -1419,7 +1884,11 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                   <button
                     type="button"
                     disabled={savingEdit}
-                    onClick={() => setIsEditingModal(false)}
+                    onClick={() => {
+                      setIsEditingModal(false);
+                      setEditFile(null);
+                      setEditFilePreview("");
+                    }}
                     className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-slate-100 disabled:opacity-50 transition"
                   >
                     Batal Edit
@@ -1438,7 +1907,6 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
               ) : (
                 <>
                   <div className="flex items-center gap-2">
-                    {/* Tombol Edit (hanya tampil jika Status bukan "C" dan bukan "X") */}
                     {canEditSelected && (
                       <button
                         type="button"
@@ -1451,7 +1919,6 @@ const handleLampiranFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                       </button>
                     )}
 
-                    {/* Tombol Cancel (ubah Status jadi "X") hanya tampil jika Status bukan "C" */}
                     {selectedStatusUpper !== "C" && (
                       <button
                         type="button"

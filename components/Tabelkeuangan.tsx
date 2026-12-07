@@ -29,6 +29,8 @@ interface DetailTransaksiItem {
   keterangan: string;
   jumlah: number;
   status: string;
+  invoiceNo?: string;
+  InvoiceNo?: string;
 }
 
 interface KeuanganDetail {
@@ -106,6 +108,68 @@ export default function TransparansiTables() {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalTitle, setModalTitle] = useState({ bulan: "", account: "", keterangan: "", tahun: 2026 });
   const [detailList, setDetailList] = useState<DetailTransaksiItem[]>([]);
+
+  // Grouping detailList berdasarkan kombinasi Tanggal Bayar & Blok yang sama
+  const groupedDetailList = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        tanggal: string;
+        blok: string;
+        nama: string;
+        account: string;
+        keteranganList: string[];
+        info: string[];
+        jumlah: number;
+        itemCount: number;
+      }
+    >();
+
+    detailList.forEach((tx, idx) => {
+      const rawTanggal = String(tx.tanggal ?? "").trim();
+      const rawBlok = String(tx.blok ?? "").trim().toUpperCase();
+
+      const hasKey =
+        (rawTanggal && rawTanggal !== "-") || (rawBlok && rawBlok !== "-");
+      const groupKey = hasKey
+        ? `${rawTanggal || "-"}__${rawBlok || "-"}`
+        : `UNGROUPED-${idx}`;
+
+      if (!map.has(groupKey)) {
+        map.set(groupKey, {
+          tanggal: rawTanggal && rawTanggal !== "-" ? rawTanggal : "-",
+          blok: rawBlok && rawBlok !== "-" ? rawBlok : "-",
+          nama: tx.nama && tx.nama !== "-" ? tx.nama : "-",
+          account: tx.account || "-",
+          keteranganList:
+            tx.keterangan && tx.keterangan !== "-" ? [tx.keterangan] : [],
+            info:
+            tx.invoiceNo && tx.invoiceNo !== "-" ? [tx.invoiceNo] : [],  
+          jumlah: Number(tx.jumlah || 0),
+          itemCount: 1,
+        });
+      } else {
+        const existing = map.get(groupKey)!;
+        existing.jumlah += Number(tx.jumlah || 0);
+        existing.itemCount += 1;
+
+        if (existing.nama === "-" && tx.nama && tx.nama !== "-") {
+          existing.nama = tx.nama;
+        }
+        if (
+          tx.keterangan &&
+          tx.keterangan !== "-" &&
+          !existing.keteranganList.includes(tx.keterangan)
+        ) {
+          existing.keteranganList.push(tx.keterangan);
+        }
+      }
+    });
+
+    return Array.from(map.values());
+  }, [detailList]);
+
+
   const [detailTotal, setDetailTotal] = useState(0);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
@@ -1279,8 +1343,8 @@ export default function TransparansiTables() {
             className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Header Modal */}
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+         {/* Header Modal */}
+         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
                   <FileText size={18} />
@@ -1291,7 +1355,7 @@ export default function TransparansiTables() {
                     {modalTitle.keterangan ? ` (${modalTitle.keterangan})` : ""}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Periode: {modalTitle.bulan} {modalTitle.tahun} ({detailList.length} transaksi)
+                    Periode: {modalTitle.bulan} {modalTitle.tahun} ({groupedDetailList.length} transaksi / {detailList.length} item)
                   </p>
                 </div>
               </div>
@@ -1305,14 +1369,14 @@ export default function TransparansiTables() {
               </button>
             </div>
 
-            {/* Isi Tabel Rincian */}
+            {/* Isi Tabel Rincian (Grouped by Tanggal Bayar & Blok) */}
             <div className="flex-1 overflow-auto p-6">
               {loadingDetail ? (
                 <div className="flex flex-col items-center justify-center py-12 text-slate-500 gap-2">
                   <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
-                  <span className="text-sm">Mengambil rincian...</span>
+                  <span className="text-sm">Mengambil rincian dari Sheet IPL...</span>
                 </div>
-              ) : detailList.length === 0 ? (
+              ) : groupedDetailList.length === 0 ? (
                 <div className="py-12 text-center text-sm text-slate-500">
                   Tidak ada rincian transaksi untuk <strong>{modalTitle.account}</strong> pada bulan{" "}
                   <strong>
@@ -1325,34 +1389,46 @@ export default function TransparansiTables() {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-600 uppercase">
                       <tr>
-                        <th className="px-3.5 py-2.5">Tgl</th>
-                        <th className="px-3.5 py-2.5">Blok/Nama</th>
+                        <th className="px-3.5 py-2.5">Tanggal Bayar</th>
+                        <th className="px-3.5 py-2.5">Blok / Nama</th>
                         <th className="px-3.5 py-2.5">Keterangan</th>
-                        <th className="px-3.5 py-2.5 text-right">Nominal</th>
+                        <th className="px-3.5 py-2.5">Info</th>
+                        <th className="px-3.5 py-2.5 text-right">Total Nominal</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      {detailList.map((tx, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50">
-                          <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-600">
-                            {tx.tanggal}
-                          </td>
-                          <td className="px-3.5 py-2.5">
-                          <div className="font-semibold text-slate-900 whitespace-nowrap">
-                            {tx.blok}
-                          </div>
-                              {tx.nama && tx.nama !== "-" && (
-                              <div className="text-[11px] font-normal text-slate-500">
-                              {tx.nama}
-                          </div>
+                      {groupedDetailList.map((grp, idx) => (
+                        <tr key={`${grp.tanggal}-${grp.blok}-${idx}`} className="hover:bg-slate-50">
+                          <td className="px-3.5 py-2.5 whitespace-nowrap align-top text-slate-600">
+                            <div>{grp.tanggal}</div>
+                            {grp.itemCount > 1 && (
+                              <span className="mt-0.5 inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600">
+                                {grp.itemCount} bulan/item
+                              </span>
                             )}
                           </td>
-                        
-                          <td className="px-3.5 py-2.5 text-slate-700">
-                            {tx.keterangan}
+                          <td className="px-3.5 py-2.5 align-top">
+                            <div className="font-semibold text-slate-900 whitespace-nowrap">
+                              {grp.blok}
+                            </div>
+                            {grp.nama && grp.nama !== "-" && (
+                              <div className="text-[11px] font-normal text-slate-500">
+                                {grp.nama}
+                              </div>
+                            )}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap text-slate-900">
-                            Rp {Number(tx.jumlah).toLocaleString("id-ID")}
+                          <td className="px-3.5 py-2.5 align-top text-slate-700">
+                            {grp.keteranganList.length > 0
+                              ? grp.keteranganList.join(", ")
+                              : grp.nama}
+                          </td>
+                          <td className="px-3.5 py-2.5 whitespace-nowrap align-top">
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                              {grp.info}
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap align-top text-slate-900">
+                            Rp {Number(grp.jumlah).toLocaleString("id-ID")}
                           </td>
                         </tr>
                       ))}
