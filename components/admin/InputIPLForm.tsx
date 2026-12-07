@@ -111,7 +111,7 @@ const money = (val: number) =>
   const [startYear, setStartYear] = useState<number>(new Date().getFullYear());
 
   // Detail Form Transaksi
-  const [tanggalBayar, setTanggalBayar] = useState(new Date().toISOString().split("T")[0]);
+  const [tanggalBayar, setTanggalBayar] =   useState(""); //useState(new Date().toISOString().split("T")[0]);
   const [caraBayar, setCaraBayar] = useState<"Bank" | "Cash" | "QRIS">("Bank");
   const [paymentInfo, setPaymentInfo] = useState("");
   const [lampiranBase64, setLampiranBase64] = useState<string>("");

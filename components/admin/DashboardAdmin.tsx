@@ -12,12 +12,11 @@ import {
   ChevronRight,
   FileSpreadsheet,
   UserCheck,
-  ChevronDown
+  ChevronDown,
+  CalendarCheck2,
 } from "lucide-react";
 
-
-import React, { useState, useEffect } from "react";
-
+import React, { useState, useEffect, useMemo } from "react";
 
 const CACHE_KEY = "CACHE_DASHBOARD_KEUANGAN_DATA";
 
@@ -29,6 +28,17 @@ interface KorwilItem {
   percent: number;
 }
 
+interface SummaryChartItem {
+  tahun?: number | string;
+  Tahun?: number | string;
+  bulan?: string;
+  pemasukan?: number;
+  pengeluaran?: number;
+  saldo?: number;
+  flagClose?: boolean | string | number;
+  flagclose?: boolean | string | number;
+}
+
 interface DashboardMetrics {
   totalSaldo: number;
   pemasukanBulanIni: number;
@@ -37,6 +47,8 @@ interface DashboardMetrics {
   growthVsBulanLalu: number;
   korwilData: KorwilItem[];
   periodeText: string;
+  summaryChart?: SummaryChartItem[];
+  kas?: SummaryChartItem[];
 }
 
 const DEFAULT_METRICS: DashboardMetrics = {
@@ -47,6 +59,28 @@ const DEFAULT_METRICS: DashboardMetrics = {
   growthVsBulanLalu: 0,
   korwilData: [],
   periodeText: "Bulan Berjalan",
+  summaryChart: [],
+};
+
+const BULAN_INDEX: Record<string, number> = {
+  januari: 1,
+  februari: 2,
+  maret: 3,
+  april: 4,
+  mei: 5,
+  juni: 6,
+  juli: 7,
+  agustus: 8,
+  september: 9,
+  oktober: 10,
+  november: 11,
+  desember: 12,
+};
+
+const isClosedFlag = (val: any): boolean => {
+  if (val === true || val === 1) return true;
+  const s = String(val ?? "").trim().toUpperCase();
+  return ["TRUE", "1", "Y", "YES", "CLOSE", "CLOSED", "V"].includes(s);
 };
 
 const money = (val: number) =>
@@ -56,17 +90,15 @@ const money = (val: number) =>
     maximumFractionDigits: 0,
   }).format(val || 0);
 
-
 interface DashboardProps {
   onNavigate?: (targetTab: string) => void;
   userName?: string;
-  allowedTabs?: string[]; // <-- Tambahkan baris ini
+  allowedTabs?: string[];
 }
 
 export default function DashboardKeuangan({ onNavigate, userName }: DashboardProps) {
   const [displayName, setDisplayName] = useState<string>(userName || "Admin");
 
-  // Ambil nama user login dari props atau session/localStorage
   useEffect(() => {
     if (!userName) {
       try {
@@ -84,7 +116,6 @@ export default function DashboardKeuangan({ onNavigate, userName }: DashboardPro
     if (onNavigate) {
       onNavigate(tabKey);
     } else {
-      // Fallback jika navigasi menggunakan custom event atau URL query
       window.dispatchEvent(new CustomEvent("changeAdminTab", { detail: tabKey }));
     }
   };
@@ -94,16 +125,20 @@ export default function DashboardKeuangan({ onNavigate, userName }: DashboardPro
   const [loading, setLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
+  // Pilihan mode periode pada Card Dashboard Kas & Rekap:
+  // "CURRENT" = Periode Berjalan | "FLAG_CLOSE" = Berdasarkan FlagClose di SummaryChart
+  const [periodMode, setPeriodMode] = useState<"CURRENT" | "FLAG_CLOSE">("CURRENT");
+  const [selectedClosedKey, setSelectedClosedKey] = useState<string>("");
+
   // 1. Fetch data dari Google Sheets API & simpan ke localStorage
   const fetchDashboard = async (isManual = false) => {
     try {
       if (isManual) setIsRefreshing(true);
       const res = await fetch("/api/finance?action=getFinanceDashboardadmin");
       const json = await res.json();
-      
+
       if (json.success && json.data) {
         setMetrics(json.data);
-        // Simpan data terbaru ke localStorage
         try {
           localStorage.setItem(CACHE_KEY, JSON.stringify(json.data));
         } catch (e) {
@@ -127,7 +162,7 @@ export default function DashboardKeuangan({ onNavigate, userName }: DashboardPro
         const parsed = JSON.parse(cached);
         if (parsed && typeof parsed === "object") {
           setMetrics(parsed);
-          setLoading(false); // Langsung render seketika tanpa nunggu request network
+          setLoading(false);
           hasCache = true;
         }
       }
@@ -139,9 +174,100 @@ export default function DashboardKeuangan({ onNavigate, userName }: DashboardPro
       setLoading(true);
     }
 
-    // Tetap sinkronkan data terbaru dari server di background
     fetchDashboard(false);
   }, []);
+
+  // Daftar periode yang sudah FlagClose dari summaryChart (urut kronologis)
+  const closedPeriods = useMemo(() => {
+    const rawList = Array.isArray(metrics?.summaryChart)
+      ? metrics.summaryChart
+      : Array.isArray(metrics?.kas)
+      ? metrics.kas
+      : [];
+
+    return rawList
+      .filter((item) => isClosedFlag(item.flagClose ?? item.flagclose))
+      .map((item) => {
+        const tahun = Number(item.Tahun ?? item.tahun ?? 0);
+        const bulan = String(item.bulan ?? "").trim();
+        const bulanIdx = BULAN_INDEX[bulan.toLowerCase()] || 0;
+        const key = `${tahun}-${String(bulanIdx).padStart(2, "0")}`;
+        return {
+          key,
+          label: `${bulan} ${tahun || ""}`.trim(),
+          tahun,
+          bulan,
+          bulanIdx,
+          pemasukan: Number(item.pemasukan ?? 0),
+          pengeluaran: Number(item.pengeluaran ?? 0),
+          saldo: Number(item.saldo ?? 0),
+        };
+      })
+      .sort((a, b) => {
+        if (a.tahun !== b.tahun) return a.tahun - b.tahun;
+        return a.bulanIdx - b.bulanIdx;
+      });
+  }, [metrics]);
+
+  // Default pilih periode FlagClose paling terakhir saat data tersedia
+  useEffect(() => {
+    if (closedPeriods.length > 0) {
+      const stillExists = closedPeriods.some((p) => p.key === selectedClosedKey);
+      if (!selectedClosedKey || !stillExists) {
+        setSelectedClosedKey(closedPeriods[closedPeriods.length - 1].key);
+      }
+    }
+  }, [closedPeriods, selectedClosedKey]);
+
+  // Hitung angka metrik aktif sesuai pilihan "Periode Berjalan" atau "FlagClose"
+  const activeKasView = useMemo(() => {
+    if (periodMode === "FLAG_CLOSE") {
+      const chosenIndex = closedPeriods.findIndex((p) => p.key === selectedClosedKey);
+      const chosen =
+        chosenIndex !== -1
+          ? closedPeriods[chosenIndex]
+          : closedPeriods[closedPeriods.length - 1] || null;
+
+      if (!chosen) {
+        return {
+          periodeLabel: "Belum ada periode Closing",
+          totalSaldo: 0,
+          pemasukan: 0,
+          pengeluaran: 0,
+          growthVsPrev: null as number | null,
+          isClosedMode: true,
+        };
+      }
+
+      // Hitung persentase pertumbuhan saldo dibanding periode FlagClose sebelumnya (jika ada)
+      let growth: number | null = null;
+      if (chosenIndex > 0) {
+        const prev = closedPeriods[chosenIndex - 1];
+        if (prev && prev.saldo > 0) {
+          growth = Number((((chosen.saldo - prev.saldo) / prev.saldo) * 100).toFixed(1));
+        }
+      }
+
+      return {
+        periodeLabel: chosen.label,
+        totalSaldo: chosen.saldo,
+        pemasukan: chosen.pemasukan,
+        pengeluaran: chosen.pengeluaran,
+        growthVsPrev: growth,
+        isClosedMode: true,
+      };
+    }
+
+    // Mode "CURRENT" (Periode Berjalan)
+    return {
+      periodeLabel: metrics.periodeText || "Bulan Berjalan",
+      totalSaldo: metrics.totalSaldo || 0,
+      pemasukan: metrics.pemasukanBulanIni || 0,
+      pengeluaran: metrics.pengeluaranBulanIni || 0,
+      growthVsPrev: metrics.growthVsBulanLalu ?? 0,
+      isClosedMode: false,
+    };
+  }, [periodMode, closedPeriods, selectedClosedKey, metrics]);
 
   const totalWargaUnit = (metrics?.korwilData || []).reduce(
     (acc, k) => acc + (k?.totalUnit || 0),
@@ -150,8 +276,8 @@ export default function DashboardKeuangan({ onNavigate, userName }: DashboardPro
 
   return (
     <div className="max-w-4xl mx-auto py-4 sm:py-8 space-y-6 sm:space-y-8 animate-fade-in">
-  {/* ================= WELCOME BANNER ================= */}
-  <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      {/* ================= WELCOME BANNER ================= */}
+      <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="relative z-10 space-y-2">
           <div
             style={{
@@ -271,17 +397,28 @@ export default function DashboardKeuangan({ onNavigate, userName }: DashboardPro
               />
             </div>
             <div>
-              <h1 className="text-xl sm:text-2xl font-black text-slate-950 dark:text-white">
-                Dashboard Kas &amp; Rekapitulasi
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl sm:text-2xl font-black text-slate-950 dark:text-white">
+                  Dashboard Kas &amp; Rekapitulasi
+                </h1>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    activeKasView.isClosedMode
+                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                      : "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+                  }`}
+                >
+                  {activeKasView.periodeLabel}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Laporan penerimaan IPL, kas riil RT, dan monitoring korwil unit periode{" "}
-                {metrics.periodeText}.
+                {activeKasView.periodeLabel}.
               </p>
             </div>
           </button>
 
-          <div className="flex items-center gap-2 self-end sm:self-center">
+          <div className="flex flex-wrap items-center gap-2 self-end sm:self-center">
             <button
               type="button"
               onClick={() => setIsDashboardExpanded((prev) => !prev)}
@@ -308,56 +445,127 @@ export default function DashboardKeuangan({ onNavigate, userName }: DashboardPro
         {/* KONTEN YANG DI-EXPAND / HIDE */}
         {isDashboardExpanded && (
           <div className="space-y-4">
+            {/* FILTER BAR PILIHAN PERIODE (PERIODE BERJALAN vs FLAGCLOSE) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+                <CalendarCheck2 size={16} className="text-emerald-600 shrink-0" />
+                <span>Pilihan Periode Kas:</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Segmented Toggle: Periode Berjalan vs FlagClose */}
+                <div className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setPeriodMode("CURRENT")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      periodMode === "CURRENT"
+                        ? "bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400"
+                    }`}
+                  >
+                    Periode Berjalan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPeriodMode("FLAG_CLOSE")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      periodMode === "FLAG_CLOSE"
+                        ? "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400"
+                    }`}
+                  >
+                    Sudah Closing ({closedPeriods.length})
+                  </button>
+                </div>
+
+                {/* Dropdown Spesifik Periode FlagClose (muncul saat mode FlagClose dipilih) */}
+                {periodMode === "FLAG_CLOSE" && closedPeriods.length > 0 && (
+                  <select
+                    value={selectedClosedKey}
+                    onChange={(e) => setSelectedClosedKey(e.target.value)}
+                    className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 px-3 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 outline-none focus:border-emerald-500"
+                  >
+                    {[...closedPeriods].reverse().map((p) => (
+                      <option key={p.key} value={p.key}>
+                        {p.label} (Closed)
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </div>
+
             {/* METRIC CARDS */}
             <div className="grid gap-4 sm:grid-cols-3">
               {/* Card 1: Total Saldo */}
               <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-                  <span>Total Saldo Kas RT</span>
+                  <span>
+                    {activeKasView.isClosedMode
+                      ? `Saldo Akhir (${activeKasView.periodeLabel})`
+                      : "Total Saldo Kas RT"}
+                  </span>
                   <Wallet size={18} className="text-emerald-600" />
                 </div>
                 <p className="mt-2 text-2xl font-black text-slate-900 dark:text-white">
-                  {loading ? "..." : money(metrics.totalSaldo)}
+                  {loading ? "..." : money(activeKasView.totalSaldo)}
                 </p>
-                <span
-                  className={`mt-2 inline-flex items-center gap-1 text-[11px] font-bold ${
-                    metrics.growthVsBulanLalu >= 0 ? "text-emerald-600" : "text-rose-600"
-                  }`}
-                >
-                  {metrics.growthVsBulanLalu >= 0 ? (
-                    <TrendingUp size={13} />
-                  ) : (
-                    <TrendingDown size={13} />
-                  )}
-                  {metrics.growthVsBulanLalu >= 0
-                    ? `+${metrics.growthVsBulanLalu}%`
-                    : `${metrics.growthVsBulanLalu}%`}{" "}
-                  vs bulan lalu
-                </span>
+                {activeKasView.growthVsPrev !== null ? (
+                  <span
+                    className={`mt-2 inline-flex items-center gap-1 text-[11px] font-bold ${
+                      activeKasView.growthVsPrev >= 0 ? "text-emerald-600" : "text-rose-600"
+                    }`}
+                  >
+                    {activeKasView.growthVsPrev >= 0 ? (
+                      <TrendingUp size={13} />
+                    ) : (
+                      <TrendingDown size={13} />
+                    )}
+                    {activeKasView.growthVsPrev >= 0
+                      ? `+${activeKasView.growthVsPrev}%`
+                      : `${activeKasView.growthVsPrev}%`}{" "}
+                    vs bulan lalu
+                  </span>
+                ) : (
+                  <p className="mt-2 text-[11px] text-emerald-600 font-semibold">
+                    Status: Published / Closed
+                  </p>
+                )}
               </div>
 
-              {/* Card 2: Pemasukan Bulan Ini */}
+              {/* Card 2: Pemasukan */}
               <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-                  <span>Pemasukan Bulan Ini</span>
+                  <span>
+                    {activeKasView.isClosedMode
+                      ? `Pemasukan (${activeKasView.periodeLabel})`
+                      : "Pemasukan Bulan Ini"}
+                  </span>
                   <ArrowDownLeft size={18} className="text-emerald-600" />
                 </div>
                 <p className="mt-2 text-2xl font-black text-emerald-600">
-                  {loading ? "..." : money(metrics.pemasukanBulanIni)}
+                  {loading ? "..." : money(activeKasView.pemasukan)}
                 </p>
                 <p className="mt-2 text-[11px] text-slate-400">
-                  {metrics.txCountBulanIni} Transaksi penerimaan tercatat
+                  {activeKasView.isClosedMode
+                    ? "Total pemasukan periode closed"
+                    : `${metrics.txCountBulanIni} Transaksi penerimaan tercatat`}
                 </p>
               </div>
 
-              {/* Card 3: Pengeluaran Bulan Ini */}
+              {/* Card 3: Pengeluaran */}
               <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-                  <span>Pengeluaran Bulan Ini</span>
+                  <span>
+                    {activeKasView.isClosedMode
+                      ? `Pengeluaran (${activeKasView.periodeLabel})`
+                      : "Pengeluaran Bulan Ini"}
+                  </span>
                   <ArrowUpRight size={18} className="text-rose-600" />
                 </div>
                 <p className="mt-2 text-2xl font-black text-rose-600">
-                  {loading ? "..." : money(metrics.pengeluaranBulanIni)}
+                  {loading ? "..." : money(activeKasView.pengeluaran)}
                 </p>
                 <p className="mt-2 text-[11px] text-slate-400">
                   Pengeluaran &amp; beban operasional
@@ -423,8 +631,6 @@ export default function DashboardKeuangan({ onNavigate, userName }: DashboardPro
           </div>
         )}
       </div>
-    
-
 
       {/* ================= SHORTCUT BROWSER / WARGA ================= */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800">
