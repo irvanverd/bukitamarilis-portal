@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import type { Metadata } from "next";
 import { Analytics } from "@vercel/analytics/next"
 import { SpeedInsights } from "@vercel/speed-insights/next"
+import ChatbotWidget from "@/components/chatbot-widget";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
@@ -29,6 +30,7 @@ export default function RootLayout({
         <main>{children}</main>
         <Analytics />
         <SpeedInsights/>
+        <ChatbotWidget />
         <Footer />
       </body>
     </html>
