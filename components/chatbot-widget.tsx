@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import styles from "./chatbot-widget.module.css";
 
 type ChatMessage = {
@@ -15,6 +16,7 @@ const QUICK_QUESTIONS = [
 ];
 
 export default function ChatbotWidget() {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -27,7 +29,18 @@ export default function ChatbotWidget() {
   ]);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+   // Sembunyikan chatbot dari halaman utama dan seluruh area admin.
+   if (
+    pathname === "/portal-admin" ||
+    pathname.startsWith("/portal-admin/")
+  ) {
+    return null;
+  }
+
   const sessionIdRef = useRef<string | null>(null);
+
+
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
